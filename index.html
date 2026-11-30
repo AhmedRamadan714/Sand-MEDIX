@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="ar" dir="rtl" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>مرصد الكثبان الرملية وحركتها في مصر — Egypt Sand Dune & Migration Observatory</title>
+    <meta name="description" content="منصة علمية وجيومكانية لرصد وتصنيف الكثبان الرملية في مصر وحساب معدلات حركتها السنوية وتحليل مخاطرها على الطرق والواحات." />
+    <meta property="og:title" content="مرصد الكثبان الرملية وحركتها في مصر — Egypt Sand Dune & Migration Observatory" />
+    <meta property="og:description" content="منصة علمية وجيومكانية لرصد وتصنيف الكثبان الرملية في مصر وحساب معدلات حركتها السنوية وتحليل مخاطرها على الطرق والواحات." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+      media="print"
+      onload="this.media='all'"
+    />
+    <noscript>
+      <link
+        href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap"
+        rel="stylesheet"
+      />
+    </noscript>
+  </head>
+  <body class="bg-[#0B0E14] text-slate-100 antialiased selection:bg-amber-500/30 selection:text-amber-100">
+    <div id="root">
+      <div
+        id="initial-boot-shell"
+        style="min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:#0B0E14;color:#cbd5e1;font-family:system-ui,-apple-system,sans-serif;padding:24px;text-align:center;"
+      >
+        <div style="font-size:15px;font-weight:600;color:#f8fafc;">
+          مرصد الكثبان الرملية وحركتها في مصر
+        </div>
+        <div id="initial-boot-status" style="font-size:12px;color:#94a3b8;">
+          جارٍ تحميل واجهة الرصد الجيومكاني...
+        </div>
+      </div>
+    </div>
+    <script>
+      window.__DUNE_APP_MOUNTED__ = false;
+      setTimeout(function () {
+        if (!window.__DUNE_APP_MOUNTED__) {
+          var statusEl = document.getElementById('initial-boot-status');
+          if (statusEl) {
+            statusEl.innerHTML =
+              'استغرق تحميل التطبيق وقتاً أطول من المعتاد. <button type="button" onclick="try{localStorage.removeItem(\'egypt-dune-monitored-sites-v1\')}catch(e){}location.reload()" style="margin-inline-start:8px;background:#f59e0b;color:#020617;border:none;border-radius:4px;padding:4px 10px;font-size:12px;font-weight:600;cursor:pointer;">إعادة التحميل</button>';
+          }
+        }
+      }, 10000);
+    </script>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

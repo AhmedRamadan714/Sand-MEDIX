@@ -1,0 +1,6 @@
+{
+  "name": "مرصد الكثبان الرملية وحركتها في مصر — Egypt Sand Dune & Migration Observatory",
+  "description": "منصة علمية وجيومكانية عالية الدقة لرصد وتصنيف الكثبان الرملية وحساب معدلات زحفها السنوي وتحليل تطورها المورفولوجي ومخاطرها على البنية التحتية في مصر.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
