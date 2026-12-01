@@ -40,15 +40,189 @@
     </div>
     <script>
       window.__DUNE_APP_MOUNTED__ = false;
-      setTimeout(function () {
-        if (!window.__DUNE_APP_MOUNTED__) {
-          var statusEl = document.getElementById('initial-boot-status');
-          if (statusEl) {
-            statusEl.innerHTML =
-              'استغرق تحميل التطبيق وقتاً أطول من المعتاد. <button type="button" onclick="try{localStorage.removeItem(\'egypt-dune-monitored-sites-v1\')}catch(e){}location.reload()" style="margin-inline-start:8px;background:#f59e0b;color:#020617;border:none;border-radius:4px;padding:4px 10px;font-size:12px;font-weight:600;cursor:pointer;">إعادة التحميل</button>';
+      window.__DUNE_BOOT_ERRORS__ = [];
+
+      window.__DUNE_CLEAR_AND_RELOAD__ = function () {
+        try {
+          if (window.localStorage) {
+            window.localStorage.removeItem('egypt-dune-monitored-sites-v1');
           }
+        } catch (e) {}
+        try {
+          if (window.sessionStorage) {
+            window.sessionStorage.removeItem('egypt-dune-imported-sites-v1');
+            window.sessionStorage.removeItem('egypt-dune-workspace-session-v1');
+            window.sessionStorage.removeItem('__dune_preload_retry__');
+            window.sessionStorage.removeItem('__dune_sw_cleaned__');
+          }
+        } catch (e) {}
+
+        var cleanupTasks = [];
+        try {
+          if (typeof navigator !== 'undefined' && navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
+            cleanupTasks.push(
+              navigator.serviceWorker.getRegistrations().then(function (regs) {
+                return Promise.all(
+                  regs.map(function (reg) {
+                    return reg.unregister();
+                  })
+                );
+              })
+            );
+          }
+        } catch (e) {}
+        try {
+          if (typeof window !== 'undefined' && window.caches && window.caches.keys) {
+            cleanupTasks.push(
+              window.caches.keys().then(function (keys) {
+                return Promise.all(
+                  keys.map(function (key) {
+                    return window.caches.delete(key);
+                  })
+                );
+              })
+            );
+          }
+        } catch (e) {}
+
+        var finishReload = function () {
+          try {
+            window.location.reload();
+          } catch (e) {
+            window.location.href = window.location.pathname + window.location.search;
+          }
+        };
+
+        if (cleanupTasks.length > 0) {
+          Promise.allSettled(cleanupTasks).then(finishReload);
+          setTimeout(finishReload, 900);
+        } else {
+          finishReload();
         }
-      }, 10000);
+      };
+
+      (function () {
+        function escapeHtml(text) {
+          return String(text || '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;');
+        }
+
+        function showBootFailure(titleAr, detailText) {
+          if (window.__DUNE_APP_MOUNTED__) return;
+          window.__DUNE_BOOT_ERRORS__.push({ title: titleAr, detail: detailText || '' });
+          var shell = document.getElementById('initial-boot-shell');
+          if (!shell) return;
+          shell.innerHTML =
+            '<div dir="rtl" data-testid="boot-error-recovery" style="max-width:520px;width:100%;background:#121722;border:1px solid rgba(244,63,94,0.45);border-radius:8px;padding:20px;text-align:right;box-sizing:border-box;">' +
+            '<div style="font-size:12px;color:#fb7185;margin-bottom:4px;">تعذر إقلاع واجهة المرصد في هذه الجلسة</div>' +
+            '<div style="font-size:15px;font-weight:600;color:#f8fafc;margin-bottom:8px;">' + escapeHtml(titleAr) + '</div>' +
+            (detailText
+              ? '<div dir="ltr" style="font-family:monospace;font-size:11px;color:#fda4af;background:#090D14;border:1px solid #252F42;border-radius:6px;padding:10px;margin-bottom:12px;word-break:break-word;text-align:left;">' +
+                escapeHtml(detailText) +
+                '</div>'
+              : '') +
+            '<div style="display:flex;flex-wrap:wrap;gap:8px;">' +
+            '<button type="button" onclick="window.location.reload()" style="background:#f59e0b;color:#020617;border:none;border-radius:6px;padding:7px 14px;font-size:12px;font-weight:600;cursor:pointer;">إعادة تحميل الصفحة</button>' +
+            '<button type="button" onclick="window.__DUNE_CLEAR_AND_RELOAD__()" style="background:#181F2D;color:#e2e8f0;border:1px solid #2A364C;border-radius:6px;padding:7px 14px;font-size:12px;font-weight:500;cursor:pointer;">مسح الكاش والجلسة وإعادة التحميل</button>' +
+            '</div>' +
+            '</div>';
+        }
+
+        // Capture-phase listener catches both runtime boot errors and failed <script>/<link> loads
+        window.addEventListener(
+          'error',
+          function (event) {
+            if (window.__DUNE_APP_MOUNTED__) return;
+            var target = event && event.target;
+            if (target && target !== window && (target.src || target.href)) {
+              var assetUrl = target.src || target.href;
+              // Ignore non-critical Google Fonts stylesheet failures
+              if (String(assetUrl).indexOf('fonts.googleapis.com') !== -1) return;
+              showBootFailure(
+                'فشل تحميل أحد ملفات التطبيق الأساسية',
+                'Asset failed to load: ' + assetUrl
+              );
+              return;
+            }
+            var msg =
+              (event && (event.message || (event.error && event.error.message))) ||
+              'Unknown startup script error';
+            showBootFailure('حدث خطأ برمجي أثناء تهيئة التطبيق', msg);
+          },
+          true
+        );
+
+        window.addEventListener('unhandledrejection', function (event) {
+          if (window.__DUNE_APP_MOUNTED__) return;
+          var reason = event && event.reason;
+          var msg =
+            reason instanceof Error
+              ? reason.message
+              : typeof reason === 'string'
+                ? reason
+                : 'Unhandled startup promise rejection';
+          showBootFailure('تعذر إكمال تهيئة وحدة الإقلاع', msg);
+        });
+
+        // Proactively unregister any stale Service Worker on this origin (app uses no SW)
+        try {
+          if (
+            typeof navigator !== 'undefined' &&
+            navigator.serviceWorker &&
+            navigator.serviceWorker.getRegistrations
+          ) {
+            navigator.serviceWorker
+              .getRegistrations()
+              .then(function (regs) {
+                var sameOriginRegs = regs.filter(function (reg) {
+                  var scriptUrl =
+                    (reg.active && reg.active.scriptURL) ||
+                    (reg.waiting && reg.waiting.scriptURL) ||
+                    (reg.installing && reg.installing.scriptURL) ||
+                    '';
+                  return !scriptUrl || scriptUrl.indexOf(window.location.origin) === 0;
+                });
+                if (sameOriginRegs.length === 0) return;
+                var hadController = Boolean(navigator.serviceWorker.controller);
+                Promise.all(
+                  sameOriginRegs.map(function (reg) {
+                    return reg.unregister();
+                  })
+                ).then(function () {
+                  if (hadController && !window.__DUNE_APP_MOUNTED__) {
+                    var alreadyReset = false;
+                    try {
+                      alreadyReset =
+                        window.sessionStorage &&
+                        window.sessionStorage.getItem('__dune_sw_cleaned__') === '1';
+                      if (!alreadyReset && window.sessionStorage) {
+                        window.sessionStorage.setItem('__dune_sw_cleaned__', '1');
+                      }
+                    } catch (e) {}
+                    if (!alreadyReset) {
+                      window.location.reload();
+                    }
+                  }
+                });
+              })
+              .catch(function () {});
+          }
+        } catch (e) {}
+
+        setTimeout(function () {
+          if (!window.__DUNE_APP_MOUNTED__) {
+            var statusEl = document.getElementById('initial-boot-status');
+            if (statusEl) {
+              statusEl.innerHTML =
+                'استغرق تحميل التطبيق وقتاً أطول من المعتاد. ' +
+                '<button type="button" onclick="window.location.reload()" style="margin-inline-start:8px;background:#f59e0b;color:#020617;border:none;border-radius:4px;padding:4px 10px;font-size:12px;font-weight:600;cursor:pointer;">إعادة المحاولة</button>' +
+                '<button type="button" onclick="window.__DUNE_CLEAR_AND_RELOAD__()" style="margin-inline-start:6px;background:#181F2D;color:#e2e8f0;border:1px solid #2A364C;border-radius:4px;padding:4px 10px;font-size:12px;font-weight:500;cursor:pointer;">مسح الكاش والجلسة</button>';
+            }
+          }
+        }, 5500);
+      })();
     </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>

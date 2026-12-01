@@ -3,7 +3,7 @@ import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI, Type } from '@google/genai';
+import { runGeomorphologyAnalysis } from './server/analyzeService.ts';
 import {
   GeeApiError,
   inspectGeeCredentials,
@@ -40,6 +40,33 @@ async function startServer() {
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, service: 'egypt-dune-observatory' });
+  });
+
+  app.get('/api/report/docx', (_req, res) => {
+    const fileNameAr = 'تقرير_مرصد_الكثبان_الرملية_في_مصر.docx';
+    const candidates = [
+      path.resolve(__dirname, fileNameAr),
+      path.join(distPath, fileNameAr),
+      path.resolve(__dirname, 'public', fileNameAr),
+    ];
+    const resolved = candidates.find((candidate) => fs.existsSync(candidate));
+    if (!resolved) {
+      res.status(404).json({
+        error: 'ملف التقرير الأكاديمي (.docx) غير متوفر حالياً على الخادم.',
+      });
+      return;
+    }
+
+    const encodedArName = encodeURIComponent(fileNameAr);
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    );
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="Egypt_Dune_Observatory_Report.docx"; filename*=UTF-8''${encodedArName}`
+    );
+    res.sendFile(resolved);
   });
 
   app.get('/api/gee/status', (_req, res) => {
@@ -139,107 +166,8 @@ async function startServer() {
   });
 
   app.post('/api/analyze', async (req, res) => {
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) {
-      res.status(500).json({
-        error:
-          'لم يتم ضبط مفتاح GEMINI_API_KEY في الخادم. يرجى إعداده في لوحة Secrets لتشغيل التحليل الجيومورفولوجي.',
-      });
-      return;
-    }
-
-    const { scope, question, baselineYear, targetYear, sitesSummary } = req.body ?? {};
-    if (!Array.isArray(sitesSummary) || sitesSummary.length === 0) {
-      res.status(400).json({
-        error: 'لا توجد مواقع نشطة في الحزمة المرسلة للتحليل.',
-      });
-      return;
-    }
-
-    try {
-      const ai = new GoogleGenAI({
-        apiKey,
-        httpOptions: {
-          headers: {
-            'User-Agent': 'aistudio-build',
-          },
-        },
-      });
-
-      const systemInstruction = `أنت عالم جيومورفولوجيا ريحية (Aeolian Geomorphologist) ومهندس نظم معلومات جغرافية (GIS) متخصص في الكثبان الرملية المصرية.
-قواعد الصدق العلمي الصارمة:
-1. اعتمد حصراً على البيانات النشطة المرسلة إليك (معدلات الزحف م/سنة، السمت بالدرجات، الارتفاعات، المسافات للبنية التحتية، ومستوى الدقة/مصدر البيانات).
-2. ميّز بوضوح في إجابتك بين: (أ) البيانات المستوردة الموثقة (Verified Import)، (ب) بيانات خط الأساس المرجعية (Curated Seed)، و(ج) الإسقاطات النمذجية (Modeled Projection).
-3. لا تخترع أي محطات أرصاد أو مستشعرات ميدانية أو أقمار صناعية لحظية غير موجودة في البيانات.
-4. اكتب باللغة العربية الفصحى العلمية الواضحة مع إدراج المصطلحات الإنجليزية الدقيقة بين أقواس (مثل Barchan, Slip-face, Azimuth, UTM).
-5. اذكر الافتراضات المنهجية وحدود عدم اليقين (± م أو ± م/سنة) صراحةً.`;
-
-      const promptPayload = {
-        analysisScope: scope || 'regional_overview',
-        userQuestion:
-          question ||
-          'حلل اتجاهات الزحف السنوي والتحولات المورفولوجية ومخاطر التعرض للبنية التحتية في المواقع النشطة.',
-        timeInterval: { baselineYear, targetYear },
-        activeSites: sitesSummary,
-      };
-
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: JSON.stringify(promptPayload, null, 2),
-        config: {
-          systemInstruction,
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              executiveSummaryAr: {
-                type: Type.STRING,
-                description: 'ملخص علمي موجز لاتجاهات الحركة ومستويات الثقة في البيانات.',
-              },
-              migrationDynamicsAr: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING },
-                description: 'نقاط تحليلية حول معدلات الزحف (m/yr) وانحراف السمت والتطور المورفولوجي.',
-              },
-              infrastructureExposureAr: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING },
-                description: 'تقييم تعرض الطرق والآبار والأراضي الزراعية استناداً إلى التوافق الاتجاهي والمسافة.',
-              },
-              explicitAssumptionsAndUncertaintyAr: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING },
-                description: 'الافتراضات الصريحة وهامش الخطأ المكاني وفئات مصادر البيانات المستخدمة.',
-              },
-              recommendedMitigationAr: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING },
-                description: 'توصيات هندسية وجيومورفولوجية عملية (مصدات، تثبيت، رصد بدقة أعلى).',
-              },
-            },
-          },
-        },
-      });
-
-      const rawText = (response.text ?? '').trim();
-      if (!rawText) {
-        res.status(502).json({
-          error: 'عاد النموذج باستجابة فارغة. يرجى إعادة المحاولة.',
-        });
-        return;
-      }
-
-      const structured = JSON.parse(rawText);
-      res.json({
-        model: 'gemini-4-hydrogen',
-        generatedAt: new Date().toISOString(),
-        analysis: structured,
-      });
-    } catch (err: unknown) {
-      const message =
-        err instanceof Error ? err.message : 'حدث خطأ غير متوقع أثناء استدعاء Gemini API.';
-      res.status(502).json({ error: message });
-    }
+    const result = await runGeomorphologyAnalysis(req.body, { env: process.env });
+    res.type('application/json').status(result.statusCode).json(result.payload);
   });
 
   // Guarantee that no unmatched or failing /api/* route ever falls through to Vite/SPA HTML
@@ -269,6 +197,19 @@ async function startServer() {
   );
 
   if (!isProduction || !fs.existsSync(distIndexPath)) {
+    app.use((req, res, next) => {
+      if (
+        req.method === 'GET' &&
+        !req.path.startsWith('/api') &&
+        !req.path.startsWith('/assets/') &&
+        !req.path.startsWith('/src/') &&
+        !req.path.startsWith('/@') &&
+        !path.extname(req.path)
+      ) {
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      }
+      next();
+    });
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true, allowedHosts: true },
@@ -281,6 +222,8 @@ async function startServer() {
         setHeaders(res, filePath) {
           if (filePath.endsWith('.html')) {
             res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+          } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
           }
         },
       })
@@ -290,6 +233,10 @@ async function startServer() {
         res.type('application/json').status(404).json({
           error: `المسار ${req.originalUrl} غير موجود على الخادم.`,
         });
+        return;
+      }
+      if (req.path.startsWith('/assets/')) {
+        res.status(404).type('text/plain').send('Asset not found');
         return;
       }
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');

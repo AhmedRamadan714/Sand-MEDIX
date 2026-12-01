@@ -51,6 +51,8 @@ import {
   computeSiteDriftVectorSegment,
   shouldRenderSiteDriftVector,
 } from '../utils/mapVectors';
+import type { BasemapMode } from '../utils/urlState';
+import { DEFAULT_MAP_LAYER_PREFS, type MapLayerPrefs } from '../utils/sessionPersistence';
 import {
   ZoomIn,
   ZoomOut,
@@ -106,6 +108,11 @@ interface EgyptDuneMapProps {
   initialCenter?: { lat: number; lng: number } | null;
   initialZoom?: number | null;
   onViewportChange?: (lat: number, lng: number, zoom: number) => void;
+  basemap?: BasemapMode;
+  onChangeBasemap?: (mode: BasemapMode) => void;
+  layerPrefs?: MapLayerPrefs;
+  onChangeLayerPrefs?: (prefs: MapLayerPrefs) => void;
+  focusRequest?: { siteId: string; nonce: number } | null;
   hazardTarget?: HazardTargetAsset | null;
   hazardToolActive?: boolean;
   onToggleHazardTool?: () => void;
@@ -121,7 +128,6 @@ interface EgyptDuneMapProps {
   onClearGeeSites?: () => void;
 }
 
-type BasemapMode = 'satellite' | 'osm_topo' | 'dark_topo';
 type DrawShapeMode = 'polygon' | 'linestring' | null;
 
 function inferNearestRegion(lat: number, lon: number): RegionId {
@@ -208,6 +214,11 @@ export const EgyptDuneMap: React.FC<EgyptDuneMapProps> = ({
   initialCenter = null,
   initialZoom = null,
   onViewportChange,
+  basemap: controlledBasemap,
+  onChangeBasemap,
+  layerPrefs: controlledLayerPrefs,
+  onChangeLayerPrefs,
+  focusRequest = null,
   hazardTarget = null,
   hazardToolActive = false,
   onToggleHazardTool,
@@ -233,18 +244,72 @@ export const EgyptDuneMap: React.FC<EgyptDuneMapProps> = ({
   const hazardGroupRef = useRef<L.LayerGroup | null>(null);
   const drawGroupRef = useRef<L.LayerGroup | null>(null);
 
-  const [basemap, setBasemap] = useState<BasemapMode>('satellite');
+  const [internalBasemap, setInternalBasemap] = useState<BasemapMode>('satellite');
+  const basemap = controlledBasemap ?? internalBasemap;
+  const setBasemap = useCallback(
+    (mode: BasemapMode) => {
+      if (onChangeBasemap) {
+        onChangeBasemap(mode);
+      } else {
+        setInternalBasemap(mode);
+      }
+    },
+    [onChangeBasemap]
+  );
+
+  const [internalLayerPrefs, setInternalLayerPrefs] = useState<MapLayerPrefs>(
+    DEFAULT_MAP_LAYER_PREFS
+  );
+  const activeLayerPrefs = controlledLayerPrefs ?? internalLayerPrefs;
+  const updateLayerPref = useCallback(
+    (key: keyof MapLayerPrefs, value: boolean | ((prev: boolean) => boolean)) => {
+      if (onChangeLayerPrefs) {
+        const nextVal =
+          typeof value === 'function' ? value(activeLayerPrefs[key]) : value;
+        onChangeLayerPrefs({ ...activeLayerPrefs, [key]: nextVal });
+      } else {
+        setInternalLayerPrefs((prev) => ({
+          ...prev,
+          [key]: typeof value === 'function' ? value(prev[key]) : value,
+        }));
+      }
+    },
+    [onChangeLayerPrefs, activeLayerPrefs]
+  );
+
+  const showEgyptBorder = activeLayerPrefs.showEgyptBorder;
+  const showGraticule = activeLayerPrefs.showGraticule;
+  const showRegions = activeLayerPrefs.showRegions;
+  const showInfra = activeLayerPrefs.showInfra;
+  const showWindLayer = activeLayerPrefs.showWindLayer;
+  const showVectors = activeLayerPrefs.showVectors;
+  const showGeometries = activeLayerPrefs.showGeometries;
+  const showGeePolygons = activeLayerPrefs.showGeePolygons;
+  const showManualPolygons = activeLayerPrefs.showManualPolygons;
+
+  const setShowEgyptBorder = (v: boolean | ((p: boolean) => boolean)) =>
+    updateLayerPref('showEgyptBorder', v);
+  const setShowGraticule = (v: boolean | ((p: boolean) => boolean)) =>
+    updateLayerPref('showGraticule', v);
+  const setShowRegions = (v: boolean | ((p: boolean) => boolean)) =>
+    updateLayerPref('showRegions', v);
+  const setShowInfra = (v: boolean | ((p: boolean) => boolean)) =>
+    updateLayerPref('showInfra', v);
+  const setShowWindLayer = (v: boolean | ((p: boolean) => boolean)) =>
+    updateLayerPref('showWindLayer', v);
+  const setShowVectors = (v: boolean | ((p: boolean) => boolean)) =>
+    updateLayerPref('showVectors', v);
+  const setShowGeometries = (v: boolean | ((p: boolean) => boolean)) =>
+    updateLayerPref('showGeometries', v);
+  const setShowGeePolygons = (v: boolean | ((p: boolean) => boolean)) =>
+    updateLayerPref('showGeePolygons', v);
+  const setShowManualPolygons = (v: boolean | ((p: boolean) => boolean)) =>
+    updateLayerPref('showManualPolygons', v);
+
   const [zoomLevel, setZoomLevel] = useState<number>(initialZoom ?? 6);
-  const [showEgyptBorder, setShowEgyptBorder] = useState(true);
-  const [showGraticule, setShowGraticule] = useState(true);
-  const [showRegions, setShowRegions] = useState(true);
-  const [showInfra, setShowInfra] = useState(true);
-  const [showWindLayer, setShowWindLayer] = useState(true);
-  const [showVectors, setShowVectors] = useState(true);
-  const [showGeometries, setShowGeometries] = useState(true);
-  const [showGeePolygons, setShowGeePolygons] = useState(true);
-  const [showManualPolygons, setShowManualPolygons] = useState(true);
   const [layersOpen, setLayersOpen] = useState(false);
+  const [mobileLegendOpen, setMobileLegendOpen] = useState(false);
+  const [windHudCollapsed, setWindHudCollapsed] = useState(false);
 
   const [cursorGeo, setCursorGeo] = useState<{ lat: number; lon: number } | null>(null);
   const [mapInitError, setMapInitError] = useState<string | null>(null);
@@ -306,7 +371,7 @@ export const EgyptDuneMap: React.FC<EgyptDuneMapProps> = ({
     }
     if (containerRef.current && !drawModeRef.current && !pickingTargetRef.current) {
       containerRef.current.style.cursor = '';
-      containerRef.current.classList.remove('hazard-pick-passthrough');
+      containerRef.current.classList.remove('hazard-pick-passthrough', 'cursor-crosshair');
     }
   }, []);
 
@@ -418,11 +483,11 @@ export const EgyptDuneMap: React.FC<EgyptDuneMapProps> = ({
       );
 
       const darkTopo = L.tileLayer(
-        'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{y}/{x}{r}.png',
+        'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
         {
+          maxNativeZoom: 16,
           maxZoom: 19,
-          subdomains: 'abcd',
-          attribution: '© OpenStreetMap · © CARTO Dark',
+          attribution: '© Esri, HERE, Garmin, OpenStreetMap contributors',
         }
       );
 
@@ -432,8 +497,24 @@ export const EgyptDuneMap: React.FC<EgyptDuneMapProps> = ({
       darkTopoLayerRef.current = darkTopo;
 
       const borderPane = map.createPane('egyptBorderPane');
+      borderPane.classList.add('leaflet-egypt-border-pane');
       borderPane.style.zIndex = '340';
       borderPane.style.pointerEvents = 'none';
+
+      const regionsPane = map.createPane('regionsPane');
+      regionsPane.classList.add('leaflet-regions-pane');
+      regionsPane.style.zIndex = '350';
+      regionsPane.style.pointerEvents = 'none';
+
+      const dunesGeometryPane = map.createPane('dunesGeometryPane');
+      dunesGeometryPane.classList.add('leaflet-dunes-geometry-pane');
+      dunesGeometryPane.style.zIndex = '430';
+      dunesGeometryPane.style.pointerEvents = 'auto';
+
+      const dunesVectorPane = map.createPane('dunesVectorPane');
+      dunesVectorPane.classList.add('leaflet-dunes-vector-pane');
+      dunesVectorPane.style.zIndex = '445';
+      dunesVectorPane.style.pointerEvents = 'none';
 
       egyptBorderGroupRef.current = L.layerGroup().addTo(map);
       graticuleGroupRef.current = L.layerGroup().addTo(map);
@@ -518,6 +599,21 @@ export const EgyptDuneMap: React.FC<EgyptDuneMapProps> = ({
     }
   }, [clearHazardLayersImmediate]);
 
+  const lastFocusNonceRef = useRef<number | null>(null);
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !focusRequest) return;
+    if (lastFocusNonceRef.current === focusRequest.nonce) return;
+    const sel = items.find((i) => i.site.id === focusRequest.siteId);
+    if (!sel) return;
+    lastFocusNonceRef.current = focusRequest.nonce;
+    const zoomTarget = sel.site.geometry?.type === 'LineString' ? 13 : 14;
+    map.stop();
+    map.flyTo([sel.analysis.targetEpoch.lat, sel.analysis.targetEpoch.lon], zoomTarget, {
+      duration: 0.75,
+    });
+  }, [focusRequest, items]);
+
   // Unified Hazard-Pick / Draw Pointer Passthrough & Escape Exit Lifecycle
   useEffect(() => {
     const map = mapRef.current;
@@ -530,6 +626,7 @@ export const EgyptDuneMap: React.FC<EgyptDuneMapProps> = ({
     if (containerRef.current) {
       containerRef.current.style.cursor = isPickOrDrawActive ? 'crosshair' : '';
       containerRef.current.classList.toggle('hazard-pick-passthrough', isPickOrDrawActive);
+      containerRef.current.classList.toggle('cursor-crosshair', isPickOrDrawActive);
     }
     const markerPane = map?.getPane('markerPane');
     if (markerPane) {
@@ -576,7 +673,7 @@ export const EgyptDuneMap: React.FC<EgyptDuneMapProps> = ({
       }
       if (containerRef.current) {
         containerRef.current.style.cursor = '';
-        containerRef.current.classList.remove('hazard-pick-passthrough');
+        containerRef.current.classList.remove('hazard-pick-passthrough', 'cursor-crosshair');
       }
     };
   }, [
@@ -751,15 +848,18 @@ export const EgyptDuneMap: React.FC<EgyptDuneMapProps> = ({
       ).addTo(group);
 
       if (zoomLevel <= 9) {
-        L.marker([31.7, lon], {
-          interactive: false,
-          icon: L.divIcon({
-            className: 'leaflet-graticule-label',
-            html: isUtmBoundary ? `30°E (UTM 35N|36N)` : `${lon}°E`,
-            iconSize: [120, 14],
-            iconAnchor: [60, 7],
-          }),
-        }).addTo(group);
+        const skipDenseNeighborLabel = zoomLevel <= 7 && (lon === 29 || lon === 31);
+        if (!skipDenseNeighborLabel) {
+          L.marker([31.7, lon], {
+            interactive: false,
+            icon: L.divIcon({
+              className: 'leaflet-graticule-label',
+              html: isUtmBoundary ? `30°E (UTM 35N|36N)` : `${lon}°E`,
+              iconSize: isUtmBoundary ? [118, 14] : [36, 14],
+              iconAnchor: isUtmBoundary ? [59, 7] : [18, 7],
+            }),
+          }).addTo(group);
+        }
       }
     });
 
@@ -820,7 +920,7 @@ export const EgyptDuneMap: React.FC<EgyptDuneMapProps> = ({
     }
   }, [showGraticule, basemap, zoomLevel]);
 
-  // Render 5 Target Sand Dune Regions (national/regional zoom <= 8 only so dashed boxes never cut across local dunes)
+  // Render Sand Dune Regions (non-blocking regionsPane, zoom <= 8 only so boxes never intercept or clutter local dunes)
   useEffect(() => {
     const group = regionsGroupRef.current;
     if (!group) return;
@@ -832,6 +932,7 @@ export const EgyptDuneMap: React.FC<EgyptDuneMapProps> = ({
       const latLngs: L.LatLngExpression[] = reg.polygon.map(([lon, lat]) => [lat, lon]);
 
       L.polygon(latLngs, {
+        pane: 'regionsPane',
         color: reg.color,
         weight: 1.2,
         opacity: isActive ? 0.58 : 0.2,
@@ -844,10 +945,11 @@ export const EgyptDuneMap: React.FC<EgyptDuneMapProps> = ({
       const avgLat = reg.polygon.reduce((s, p) => s + p[1], 0) / reg.polygon.length;
       const avgLon = reg.polygon.reduce((s, p) => s + p[0], 0) / reg.polygon.length;
       L.marker([avgLat, avgLon], {
+        pane: 'regionsPane',
         interactive: false,
         icon: L.divIcon({
           className: '',
-          html: `<div style="color:${reg.color};opacity:${isActive ? 0.95 : 0.35};font-size:11px;font-weight:600;white-space:nowrap;text-shadow:0 1px 4px #000,0 0 6px #000">${reg.nameAr}</div>`,
+          html: `<div style="pointer-events:none;color:${reg.color};opacity:${isActive ? 0.95 : 0.35};font-size:11px;font-weight:600;white-space:nowrap;text-shadow:0 1px 4px #000,0 0 6px #000">${reg.nameAr}</div>`,
           iconSize: [140, 18],
           iconAnchor: [70, 9],
         }),
@@ -984,11 +1086,13 @@ export const EgyptDuneMap: React.FC<EgyptDuneMapProps> = ({
             L.polygon(
               baseGeom.coordinates.map((ring) => ring.map(([lon, lat]) => [lat, lon] as L.LatLngTuple)),
               {
+                pane: 'dunesVectorPane',
                 color: '#22D3EE',
                 weight: 1.1,
                 dashArray: '4 3',
                 fill: false,
                 opacity: 0.58,
+                interactive: false,
               }
             ).addTo(group);
           } else if (baseGeom.type === 'MultiPolygon') {
@@ -996,11 +1100,13 @@ export const EgyptDuneMap: React.FC<EgyptDuneMapProps> = ({
               L.polygon(
                 poly.map((ring) => ring.map(([lon, lat]) => [lat, lon] as L.LatLngTuple)),
                 {
+                  pane: 'dunesVectorPane',
                   color: '#22D3EE',
                   weight: 1.1,
                   dashArray: '4 3',
                   fill: false,
                   opacity: 0.58,
+                  interactive: false,
                 }
               ).addTo(group);
             });
@@ -1008,35 +1114,46 @@ export const EgyptDuneMap: React.FC<EgyptDuneMapProps> = ({
             L.polyline(
               baseGeom.coordinates.map(([lon, lat]) => [lat, lon] as L.LatLngTuple),
               {
+                pane: 'dunesVectorPane',
                 color: '#22D3EE',
                 weight: 1.4,
                 dashArray: '4 3',
                 opacity: 0.58,
+                interactive: false,
               }
             ).addTo(group);
           }
         }
 
-        const clickHandler = () => {
+        const clickHandler = (e: L.LeafletMouseEvent) => {
           if (
             !drawModeRef.current &&
             !pickingTargetRef.current &&
             !hazardToolActiveRef.current
           ) {
+            L.DomEvent.stopPropagation(e);
             onSelectSiteRef.current(site.id);
           }
         };
         const geomLabel = `${site.nameAr} · ${site.geometry.geometryLabelAr}`;
-        const polyStrokeWeight = isSelected ? 2.4 : isCriticalManual ? 2.1 : 1.65;
-        const polyFillOpacity = isSelected ? 0.16 : isCriticalManual ? 0.14 : 0.08;
+        const polyStrokeColor = isSelected ? '#FFFFFF' : geomStrokeColor;
+        const polyStrokeWeight = isSelected ? 3.2 : isCriticalManual ? 2.2 : 1.75;
+        const polyFillOpacity = isSelected ? 0.24 : isCriticalManual ? 0.14 : 0.1;
+        const geomClassName = isSelected
+          ? `dune-interactive-geom dune-geom-selected dune-site-${site.id}`
+          : `dune-interactive-geom dune-site-${site.id}`;
 
         if (targetGeom.type === 'Polygon') {
-          L.polygon(
+          const polyLayer = L.polygon(
             targetGeom.coordinates.map((ring) => ring.map(([lon, lat]) => [lat, lon] as L.LatLngTuple)),
             {
-              color: geomStrokeColor,
+              pane: 'dunesGeometryPane',
+              interactive: true,
+              bubblingMouseEvents: false,
+              className: geomClassName,
+              color: polyStrokeColor,
               weight: polyStrokeWeight,
-              opacity: 0.95,
+              opacity: 0.96,
               lineJoin: 'round',
               fillColor: geomStrokeColor,
               fillOpacity: polyFillOpacity,
@@ -1045,14 +1162,19 @@ export const EgyptDuneMap: React.FC<EgyptDuneMapProps> = ({
             .bindTooltip(geomLabel, { sticky: true, className: 'leaflet-dune-tooltip' })
             .on('click', clickHandler)
             .addTo(group);
+          if (isSelected) polyLayer.bringToFront();
         } else if (targetGeom.type === 'MultiPolygon') {
           targetGeom.coordinates.forEach((poly) => {
-            L.polygon(
+            const multiLayer = L.polygon(
               poly.map((ring) => ring.map(([lon, lat]) => [lat, lon] as L.LatLngTuple)),
               {
-                color: geomStrokeColor,
+                pane: 'dunesGeometryPane',
+                interactive: true,
+                bubblingMouseEvents: false,
+                className: geomClassName,
+                color: polyStrokeColor,
                 weight: polyStrokeWeight,
-                opacity: 0.95,
+                opacity: 0.96,
                 lineJoin: 'round',
                 fillColor: geomStrokeColor,
                 fillOpacity: polyFillOpacity,
@@ -1061,23 +1183,42 @@ export const EgyptDuneMap: React.FC<EgyptDuneMapProps> = ({
               .bindTooltip(geomLabel, { sticky: true, className: 'leaflet-dune-tooltip' })
               .on('click', clickHandler)
               .addTo(group);
+            if (isSelected) multiLayer.bringToFront();
           });
         } else if (targetGeom.type === 'LineString') {
-          L.polyline(
-            targetGeom.coordinates.map(([lon, lat]) => [lat, lon] as L.LatLngTuple),
-            {
-              color: geomStrokeColor,
-              weight: isSelected || isCriticalManual ? 3.2 : 2.2,
-              opacity: 0.92,
-            }
-          )
+          const crestCoords = targetGeom.coordinates.map(
+            ([lon, lat]) => [lat, lon] as L.LatLngTuple
+          );
+          // Invisible wide hit corridor for effortless clicking on linear seif crests
+          L.polyline(crestCoords, {
+            pane: 'dunesGeometryPane',
+            interactive: true,
+            bubblingMouseEvents: false,
+            className: geomClassName,
+            color: geomStrokeColor,
+            weight: 14,
+            opacity: 0.01,
+          })
             .bindTooltip(geomLabel, { sticky: true, className: 'leaflet-dune-tooltip' })
             .on('click', clickHandler)
             .addTo(group);
+
+          const crestLayer = L.polyline(crestCoords, {
+            pane: 'dunesGeometryPane',
+            interactive: true,
+            bubblingMouseEvents: false,
+            color: polyStrokeColor,
+            weight: isSelected ? 3.8 : isCriticalManual ? 3.0 : 2.3,
+            opacity: 0.95,
+          })
+            .bindTooltip(geomLabel, { sticky: true, className: 'leaflet-dune-tooltip' })
+            .on('click', clickHandler)
+            .addTo(group);
+          if (isSelected) crestLayer.bringToFront();
         }
       }
 
-      // 2. Render Calibrated Directional Drift Vector Arrow (strictly zoom-scaled & clutter-free)
+      // 2. Render Calibrated Directional Drift Vector Arrow (non-blocking dunesVectorPane)
       const hasMeasurableDrift =
         analysis.interval.displacementM >= 0.5 || analysis.interval.annualRateMYr >= 0.05;
       if (
@@ -1111,6 +1252,7 @@ export const EgyptDuneMap: React.FC<EgyptDuneMapProps> = ({
             [seg.tipLat, seg.tipLon],
           ],
           {
+            pane: 'dunesVectorPane',
             color: '#0B0E14',
             weight: isSelected ? 4.8 : 3.6,
             dashArray: analysis.isModeledProjection ? '5 4' : undefined,
@@ -1125,6 +1267,7 @@ export const EgyptDuneMap: React.FC<EgyptDuneMapProps> = ({
             [seg.tipLat, seg.tipLon],
           ],
           {
+            pane: 'dunesVectorPane',
             color: vectorColor,
             weight: isSelected ? 3.0 : 2.2,
             dashArray: analysis.isModeledProjection ? '5 4' : undefined,
@@ -1144,10 +1287,11 @@ export const EgyptDuneMap: React.FC<EgyptDuneMapProps> = ({
 
         const driftPillHtml =
           isSelected && zoomLevel >= 9
-            ? `<div style="position:relative;width:18px;height:18px"><svg width="18" height="18" viewBox="-9 -9 18 18" style="display:block;filter:drop-shadow(0 1px 2px rgba(0,0,0,0.75))"><g transform="rotate(${analysis.interval.azimuthDeg})"><polygon points="0,-8 5.5,5.5 0,2.5 -5.5,5.5" fill="${vectorColor}" stroke="#0B0E14" stroke-width="1.1" /></g></svg><span dir="rtl" style="position:absolute;${driftPillAnchorCss};top:50%;transform:translateY(-50%);background:rgba(11,14,20,0.92);border:1px solid rgba(245,158,11,0.6);color:#FBBF24;font-family:IBM Plex Mono,sans-serif;font-size:10px;padding:1px 6px;border-radius:3px;white-space:nowrap">زحف <span dir="ltr">${Math.round(analysis.interval.azimuthDeg)}° · ${analysis.interval.annualRateMYr.toFixed(1)} m/yr</span></span></div>`
-            : `<svg width="17" height="17" viewBox="-9 -9 18 18" style="filter:drop-shadow(0 1px 2px rgba(0,0,0,0.75))"><g transform="rotate(${analysis.interval.azimuthDeg})"><polygon points="0,-8 5.5,5.5 0,2.5 -5.5,5.5" fill="${vectorColor}" stroke="#0B0E14" stroke-width="1.1" /></g></svg>`;
+            ? `<div style="pointer-events:none;position:relative;width:18px;height:18px"><svg width="18" height="18" viewBox="-9 -9 18 18" style="display:block;filter:drop-shadow(0 1px 2px rgba(0,0,0,0.75))"><g transform="rotate(${analysis.interval.azimuthDeg})"><polygon points="0,-8 5.5,5.5 0,2.5 -5.5,5.5" fill="${vectorColor}" stroke="#0B0E14" stroke-width="1.1" /></g></svg><span dir="rtl" style="pointer-events:none;position:absolute;${driftPillAnchorCss};top:50%;transform:translateY(-50%);background:rgba(11,14,20,0.92);border:1px solid rgba(245,158,11,0.6);color:#FBBF24;font-family:IBM Plex Mono,sans-serif;font-size:10px;padding:1px 6px;border-radius:3px;white-space:nowrap">زحف <span dir="ltr">${Math.round(analysis.interval.azimuthDeg)}° · ${analysis.interval.annualRateMYr.toFixed(1)} m/yr</span></span></div>`
+            : `<svg width="17" height="17" viewBox="-9 -9 18 18" style="pointer-events:none;filter:drop-shadow(0 1px 2px rgba(0,0,0,0.75))"><g transform="rotate(${analysis.interval.azimuthDeg})"><polygon points="0,-8 5.5,5.5 0,2.5 -5.5,5.5" fill="${vectorColor}" stroke="#0B0E14" stroke-width="1.1" /></g></svg>`;
 
         L.marker([seg.tipLat, seg.tipLon], {
+          pane: 'dunesVectorPane',
           interactive: false,
           icon: L.divIcon({
             className: '',
@@ -1173,6 +1317,7 @@ export const EgyptDuneMap: React.FC<EgyptDuneMapProps> = ({
             [site.nearestInfra.lat, site.nearestInfra.lon],
           ],
           {
+            pane: 'dunesVectorPane',
             color: infraColor,
             weight: isSelected ? 2 : 1.4,
             dashArray: '5 4',
@@ -1236,8 +1381,8 @@ export const EgyptDuneMap: React.FC<EgyptDuneMapProps> = ({
           className: '',
           html:
             markerMode === 'dot'
-              ? `<button type="button" aria-label="${site.nameAr} (${analysis.interval.annualRateMYr} m/yr)" style="width:9px;height:9px;border-radius:9999px;background:${isGee ? '#38BDF8' : color};border:1.5px solid #0B0E14;opacity:0.9;padding:0;cursor:pointer;display:block;box-shadow:0 0 4px rgba(0,0,0,0.8);"></button>`
-              : `<button type="button" aria-label="${site.nameAr} (${analysis.interval.annualRateMYr} m/yr)" style="background:transparent;border:none;padding:0;cursor:pointer;display:flex;align-items:center;justify-content:center;">${getMorphSvgMarkup(
+              ? `<button type="button" data-dune-marker-id="${site.id}" aria-label="${site.nameAr} (${analysis.interval.annualRateMYr} m/yr)" style="width:14px;height:14px;background:transparent;border:none;padding:0;cursor:pointer;display:flex;align-items:center;justify-content:center;"><span style="width:9px;height:9px;border-radius:9999px;background:${isGee ? '#38BDF8' : color};border:1.5px solid #0B0E14;opacity:0.94;display:block;box-shadow:0 0 4px rgba(0,0,0,0.8);"></span></button>`
+              : `<button type="button" data-dune-marker-id="${site.id}" aria-label="${site.nameAr} (${analysis.interval.annualRateMYr} m/yr)" style="background:transparent;border:none;padding:0;cursor:pointer;display:flex;align-items:center;justify-content:center;">${getMorphSvgMarkup(
                   site.morphology,
                   analysis.interval.azimuthDeg,
                   color,
@@ -1245,8 +1390,8 @@ export const EgyptDuneMap: React.FC<EgyptDuneMapProps> = ({
                   site.sourceTier,
                   site.priority
                 )}</button>`,
-          iconSize: markerMode === 'dot' ? [9, 9] : [28, 28],
-          iconAnchor: markerMode === 'dot' ? [4.5, 4.5] : [14, 14],
+          iconSize: markerMode === 'dot' ? [14, 14] : [28, 28],
+          iconAnchor: markerMode === 'dot' ? [7, 7] : [14, 14],
         });
 
         const tooltipContent = `
@@ -1259,14 +1404,18 @@ export const EgyptDuneMap: React.FC<EgyptDuneMapProps> = ({
           </div>
         `;
 
-        L.marker([currLat, currLon], { icon: markerIcon })
+        L.marker([currLat, currLon], {
+          icon: markerIcon,
+          zIndexOffset: isSelected ? 600 : isCriticalManual ? 400 : 100,
+        })
           .bindTooltip(tooltipContent, { direction: 'top', offset: [0, -10], className: 'leaflet-dune-tooltip' })
-          .on('click', () => {
+          .on('click', (e) => {
             if (
               !drawModeRef.current &&
               !pickingTargetRef.current &&
               !hazardToolActiveRef.current
             ) {
+              L.DomEvent.stopPropagation(e);
               onSelectSiteRef.current(site.id);
             }
           })
@@ -1349,15 +1498,15 @@ export const EgyptDuneMap: React.FC<EgyptDuneMapProps> = ({
         `;
 
         L.marker([tip.lat, tip.lon], {
+          pane: 'dunesVectorPane',
+          interactive: false,
           icon: L.divIcon({
             className: '',
-            html: `<div style="position:relative;width:16px;height:16px"><svg width="16" height="16" viewBox="-8 -8 16 16" style="display:block;filter:drop-shadow(0 1px 2px rgba(0,0,0,0.75))"><g transform="rotate(${pt.towardDeg})"><polygon points="0,-7 5,5 0,2 -5,5" fill="#2DD4BF" stroke="#0B0E14" stroke-width="1.0" /></g></svg><span dir="ltr" style="position:absolute;left:18px;top:50%;transform:translateY(-50%);background:rgba(11,14,20,0.9);border:1px solid rgba(45,212,191,0.5);color:#5EEAD4;font-family:IBM Plex Mono,monospace;font-size:10px;padding:1px 5px;border-radius:3px;white-space:nowrap;direction:ltr">${speedStr} m/s</span></div>`,
+            html: `<div style="pointer-events:none;position:relative;width:16px;height:16px"><svg width="16" height="16" viewBox="-8 -8 16 16" style="display:block;filter:drop-shadow(0 1px 2px rgba(0,0,0,0.75))"><g transform="rotate(${pt.towardDeg})"><polygon points="0,-7 5,5 0,2 -5,5" fill="#2DD4BF" stroke="#0B0E14" stroke-width="1.0" /></g></svg><span dir="ltr" style="pointer-events:none;position:absolute;left:18px;top:50%;transform:translateY(-50%);background:rgba(11,14,20,0.9);border:1px solid rgba(45,212,191,0.5);color:#5EEAD4;font-family:IBM Plex Mono,monospace;font-size:10px;padding:1px 5px;border-radius:3px;white-space:nowrap;direction:ltr">${speedStr} m/s</span></div>`,
             iconSize: [16, 16],
             iconAnchor: [8, 8],
           }),
-        })
-          .bindTooltip(tooltipHtml, { direction: 'top', className: 'leaflet-dune-tooltip' })
-          .addTo(group);
+        }).addTo(group);
       });
     }
 
@@ -2098,9 +2247,10 @@ export const EgyptDuneMap: React.FC<EgyptDuneMapProps> = ({
                   ? 'وضع رسم مضلع مهدِّد: انقر فوق الخريطة لإضافة رؤوس المضلع (3 نقاط على الأقل).'
                   : 'وضع رسم خط قمة مهدِّد: انقر فوق الخريطة لتتبع خط القمة (نقطتان على الأقل).'}
             </span>
-            <span className="font-mono text-amber-300 tabular-nums">
-              ({drawPoints.length} نقاط)
+            <span dir="ltr" className="font-mono text-amber-300 tabular-nums">
+              ({drawPoints.length})
             </span>
+            <span className="text-amber-200/90">نقاط</span>
           </div>
           <div className="flex items-center gap-2">
             <button
@@ -2186,7 +2336,7 @@ export const EgyptDuneMap: React.FC<EgyptDuneMapProps> = ({
               onChange={(e) => setShowRegions(e.target.checked)}
               className="accent-amber-400"
             />
-            <span>نطاقات الأقاليم الرملية (5)</span>
+            <span>نطاقات الأقاليم الرملية (7)</span>
           </label>
           <label className="inline-flex items-center gap-2 cursor-pointer">
             <input
@@ -2214,7 +2364,7 @@ export const EgyptDuneMap: React.FC<EgyptDuneMapProps> = ({
         <div
           ref={containerRef}
           data-testid="egypt-dune-map"
-          className={`w-full h-full ${drawMode || pickingTargetOnMap || hazardToolActive ? 'cursor-crosshair hazard-pick-passthrough' : ''}`}
+          className="w-full h-full"
         />
 
         {mapInitError && (
@@ -2230,158 +2380,208 @@ export const EgyptDuneMap: React.FC<EgyptDuneMapProps> = ({
         {showWindLayer && (
           <div
             data-testid="map-wind-hud"
-            className="absolute top-2.5 left-2.5 sm:top-3 sm:left-3 z-[400] max-w-[205px] sm:max-w-[268px] px-2 sm:px-2.5 py-1.5 sm:py-2 bg-[#0B0E14]/92 border border-[#252F42] rounded text-[11px] text-slate-200 space-y-1.5"
+            className={`absolute top-2 left-2 sm:top-3 sm:left-3 z-[400] px-2 sm:px-2.5 py-1.5 bg-[#0B0E14]/92 border border-[#252F42] rounded text-[11px] text-slate-200 space-y-1 ${
+              windHudCollapsed ? 'max-w-[160px]' : 'max-w-[186px] sm:max-w-[236px]'
+            }`}
           >
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 font-medium text-teal-300">
                 <Wind className="w-3.5 h-3.5 shrink-0" />
                 <span>الرياح الداعمة</span>
               </div>
-              {onChangeWindTimeMode && onChangeWindSlotIndex && (
-                <div className="flex items-center gap-1 text-[10px] font-mono">
-                  <button
-                    type="button"
-                    onClick={() => onChangeWindTimeMode('current')}
-                    className={`px-1.5 py-0.5 rounded ${
-                      windTimeMode === 'current'
-                        ? 'bg-teal-500 text-slate-950 font-semibold'
-                        : 'text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    الآن
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onChangeWindTimeMode('hourly');
-                      onChangeWindSlotIndex(6);
-                    }}
-                    className={`px-1.5 py-0.5 rounded ${
-                      windTimeMode === 'hourly'
-                        ? 'bg-teal-500 text-slate-950 font-semibold'
-                        : 'text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    ساعي
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onChangeWindTimeMode('daily');
-                      onChangeWindSlotIndex(1);
-                    }}
-                    className={`px-1.5 py-0.5 rounded ${
-                      windTimeMode === 'daily'
-                        ? 'bg-teal-500 text-slate-950 font-semibold'
-                        : 'text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    يومي
-                  </button>
-                </div>
-              )}
+              <div className="flex items-center gap-1">
+                {!windHudCollapsed && onChangeWindTimeMode && onChangeWindSlotIndex && (
+                  <div className="flex items-center gap-0.5 text-[10px]">
+                    <button
+                      type="button"
+                      onClick={() => onChangeWindTimeMode('current')}
+                      className={`px-1.5 py-0.5 rounded ${
+                        windTimeMode === 'current'
+                          ? 'bg-teal-500 text-slate-950 font-semibold'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      الآن
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onChangeWindTimeMode('hourly');
+                        onChangeWindSlotIndex(6);
+                      }}
+                      className={`px-1.5 py-0.5 rounded ${
+                        windTimeMode === 'hourly'
+                          ? 'bg-teal-500 text-slate-950 font-semibold'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      ساعي
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onChangeWindTimeMode('daily');
+                        onChangeWindSlotIndex(1);
+                      }}
+                      className={`px-1.5 py-0.5 rounded ${
+                        windTimeMode === 'daily'
+                          ? 'bg-teal-500 text-slate-950 font-semibold'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      يومي
+                    </button>
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setWindHudCollapsed((v) => !v)}
+                  aria-label={windHudCollapsed ? 'توسيع لوحة الرياح' : 'تصغير لوحة الرياح'}
+                  title={windHudCollapsed ? 'توسيع' : 'تصغير'}
+                  className="px-1 text-[11px] font-mono text-slate-400 hover:text-white"
+                >
+                  {windHudCollapsed ? '+' : '−'}
+                </button>
+              </div>
             </div>
 
-            {windLoading && !selectedSiteWind ? (
-              <div className="text-[10px] text-slate-400">جاري جلب بيانات الرياح الحية...</div>
-            ) : (selectedSiteWindForecast && !selectedSiteWindForecast.available) || windError ? (
-              <div className="space-y-1">
-                <div className="text-[10px] text-amber-300">
-                  {selectedSiteWindForecast?.errorAr || windError || 'خدمة الرياح غير متاحة حالياً'}
-                </div>
-                {onRetryWind && (
-                  <button
-                    type="button"
-                    onClick={onRetryWind}
-                    className="px-2 py-0.5 text-[10px] font-medium bg-[#181F2D] border border-amber-500/40 text-amber-300 rounded hover:border-amber-400"
-                  >
-                    إعادة المحاولة
-                  </button>
-                )}
-              </div>
-            ) : selectedSiteWind ? (
-              (() => {
-                const selItem = items.find((i) => i.site.id === selectedSiteId);
-                const duneAz = selItem?.analysis.interval.azimuthDeg ?? 160;
-                const sup = computeWindDriftSupport(
-                  selectedSiteWind.speedMs,
-                  selectedSiteWind.fromDeg,
-                  duneAz,
-                  selectedSiteWind.gustsMs
-                );
-                return (
-                  <div className="space-y-0.5 font-mono tabular-nums">
-                    <div className="flex items-center justify-between gap-2">
-                      <span dir="ltr" className="text-teal-300 font-semibold">
-                        {selectedSiteWind.speedMs.toFixed(1)} m/s
-                      </span>
-                      <span className="text-[10px] text-slate-400">{selectedSiteWind.labelAr}</span>
+            {!windHudCollapsed && (
+              <>
+                {windLoading && !selectedSiteWind ? (
+                  <div className="text-[10px] text-slate-400">جاري جلب بيانات الرياح الحية...</div>
+                ) : (selectedSiteWindForecast && !selectedSiteWindForecast.available) || windError ? (
+                  <div className="space-y-1">
+                    <div className="text-[10px] text-amber-300">
+                      {selectedSiteWindForecast?.errorAr || windError || 'خدمة الرياح غير متاحة حالياً'}
                     </div>
-                    <div className="text-[10px] text-slate-300">
-                      قادم من {Math.round(selectedSiteWind.fromDeg)}° ({selectedSiteWind.fromCompassAr})
-                    </div>
-                    <div className="text-[10px] text-cyan-300">
-                      متجه إلى {Math.round(selectedSiteWind.towardDeg)}° ({selectedSiteWind.towardCompassAr})
-                    </div>
-                    {selItem && (
-                      <div className="text-[10px] text-slate-400 pt-0.5 border-t border-[#1E2738]">
-                        دعم مسار الزحف: <span className="text-teal-300">{sup.driftSupportScore}%</span> (Δθ{' '}
-                        {sup.alignmentDeltaDeg}°)
-                      </div>
+                    {onRetryWind && (
+                      <button
+                        type="button"
+                        onClick={onRetryWind}
+                        className="px-2 py-0.5 text-[10px] font-medium bg-[#181F2D] border border-amber-500/40 text-amber-300 rounded hover:border-amber-400"
+                      >
+                        إعادة المحاولة
+                      </button>
                     )}
                   </div>
-                );
-              })()
-            ) : (
-              <div className="text-[10px] text-slate-400">اختر موقعاً لعرض متجه الرياح</div>
+                ) : selectedSiteWind ? (
+                  (() => {
+                    const selItem = items.find((i) => i.site.id === selectedSiteId);
+                    const duneAz = selItem?.analysis.interval.azimuthDeg ?? 160;
+                    const sup = computeWindDriftSupport(
+                      selectedSiteWind.speedMs,
+                      selectedSiteWind.fromDeg,
+                      duneAz,
+                      selectedSiteWind.gustsMs
+                    );
+                    return (
+                      <div className="space-y-0.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span dir="ltr" className="font-mono tabular-nums text-teal-300 font-semibold">
+                            {selectedSiteWind.speedMs.toFixed(1)} m/s
+                          </span>
+                          <span className="text-[10px] text-slate-400">{selectedSiteWind.labelAr}</span>
+                        </div>
+                        <div className="text-[10px] text-slate-300">
+                          قادم من{' '}
+                          <span dir="ltr" className="font-mono tabular-nums">
+                            {Math.round(selectedSiteWind.fromDeg)}°
+                          </span>{' '}
+                          ({selectedSiteWind.fromCompassAr})
+                        </div>
+                        <div className="text-[10px] text-cyan-300">
+                          متجه إلى{' '}
+                          <span dir="ltr" className="font-mono tabular-nums">
+                            {Math.round(selectedSiteWind.towardDeg)}°
+                          </span>{' '}
+                          ({selectedSiteWind.towardCompassAr})
+                        </div>
+                        {selItem && (
+                          <div className="text-[10px] text-slate-400 pt-0.5 border-t border-[#1E2738]">
+                            دعم مسار الزحف:{' '}
+                            <span dir="ltr" className="font-mono tabular-nums text-teal-300">
+                              {sup.driftSupportScore}%
+                            </span>{' '}
+                            (
+                            <span dir="ltr" className="font-mono tabular-nums">
+                              Δθ {sup.alignmentDeltaDeg}°
+                            </span>
+                            )
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()
+                ) : (
+                  <div className="text-[10px] text-slate-400">اختر موقعاً لعرض متجه الرياح</div>
+                )}
+              </>
             )}
           </div>
         )}
 
-        {/* Bottom-Left Live Cursor Coordinate HUD */}
-        <div className="pointer-events-none absolute bottom-2 left-2.5 sm:bottom-6 sm:left-3 z-[400] max-w-[calc(100%-1.25rem)] sm:max-w-none truncate px-2.5 sm:px-3 py-1 sm:py-1.5 bg-[#0B0E14]/92 border border-[#252F42] rounded text-[10px] sm:text-[11px] font-mono text-slate-300 tabular-nums">
-          {cursorGeo && cursorUtm ? (
-            <div dir="ltr" className="flex items-center gap-3">
-              <span>
-                {cursorGeo.lat.toFixed(5)}°N, {cursorGeo.lon.toFixed(5)}°E
-              </span>
-              <span aria-hidden="true" className="text-slate-600">
-                |
-              </span>
-              <span className="text-cyan-400">{cursorUtm.formatted}</span>
-              <span aria-hidden="true" className="text-slate-600">
-                |
-              </span>
-              <span className="text-slate-400">Z{zoomLevel}</span>
+        {/* Bottom Map Overlays: Live Cursor Coordinates + Morphological Legend (Desktop + Mobile Toggle) */}
+        <div className="pointer-events-none absolute inset-x-2.5 sm:inset-x-3 bottom-7 sm:bottom-6 z-[400] flex flex-wrap-reverse items-end justify-between gap-2">
+          <div className="flex items-center gap-1.5 max-w-full sm:max-w-[54%]">
+            <div className="truncate px-2.5 sm:px-3 py-1 sm:py-1.5 bg-[#0B0E14]/92 border border-[#252F42] rounded text-[10px] sm:text-[11px] font-mono text-slate-300 tabular-nums">
+              {cursorGeo && cursorUtm ? (
+                <div dir="ltr" className="flex items-center gap-2 sm:gap-3 truncate">
+                  <span>
+                    {cursorGeo.lat.toFixed(5)}°N, {cursorGeo.lon.toFixed(5)}°E
+                  </span>
+                  <span aria-hidden="true" className="text-slate-600">
+                    |
+                  </span>
+                  <span className="text-cyan-400">{cursorUtm.formatted}</span>
+                  <span aria-hidden="true" className="text-slate-600">
+                    |
+                  </span>
+                  <span className="text-slate-400">Z{zoomLevel}</span>
+                </div>
+              ) : (
+                <span className="text-slate-400">
+                  WGS84 / UTM · Z{zoomLevel}
+                </span>
+              )}
             </div>
-          ) : (
-            <span className="text-slate-400">
-              WGS84 / UTM · Z{zoomLevel}
-            </span>
-          )}
-        </div>
 
-        {/* Bottom-Right Morphological & Geometry Legend */}
-        <div className="pointer-events-none hidden sm:block absolute bottom-6 right-3 z-[400] max-w-[320px] lg:max-w-md px-3 py-2 bg-[#0B0E14]/92 border border-[#252F42] rounded text-[11px] text-slate-300 space-y-1">
-          <div className="flex items-center justify-between gap-4 text-[10px] font-semibold text-slate-400">
-            <span>التصنيف المورفولوجي ومصادر الرصد</span>
-            <span className="font-mono text-cyan-400">
-              {zoomLevel >= 11 ? 'مقياس متري حقيقي' : 'مقياس عرض وطني'}
-            </span>
+            <button
+              type="button"
+              data-testid="mobile-legend-toggle"
+              aria-expanded={mobileLegendOpen}
+              onClick={() => setMobileLegendOpen((v) => !v)}
+              className="pointer-events-auto sm:hidden px-2 py-1 bg-[#0B0E14]/95 border border-[#2A364C] rounded text-[10px] font-medium text-amber-300 whitespace-nowrap shrink-0"
+            >
+              {mobileLegendOpen ? 'إخفاء الدليل' : 'دليل الرموز'}
+            </button>
           </div>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            {MORPHOLOGY_TYPES.map((m) => (
-              <span key={m.id} className="inline-flex items-center gap-1.5">
-                <span
-                  className="inline-block w-2 h-2 rounded-xs"
-                  style={{ backgroundColor: m.color }}
-                />
-                <span>{m.nameAr}</span>
+
+          <div
+            data-testid="map-legend-panel"
+            className={`${
+              mobileLegendOpen ? 'block pointer-events-auto' : 'hidden'
+            } sm:block w-full sm:w-auto sm:max-w-[300px] xl:max-w-[380px] px-3 py-2 bg-[#0B0E14]/94 border border-[#252F42] rounded text-[11px] text-slate-300 space-y-1`}
+          >
+            <div className="flex items-center justify-between gap-3 text-[10px] font-semibold text-slate-400">
+              <span>التصنيف المورفولوجي ومصادر الرصد</span>
+              <span className="text-cyan-400 shrink-0">
+                {zoomLevel >= 11 ? 'مقياس متري حقيقي' : 'مقياس عرض وطني'}
               </span>
-            ))}
-          </div>
-          <div className="text-[10px] text-slate-400">
-            قرمزي: رسم حرج يدوي · سماوي: GEE · تركواز متقطع: رياح حية · برتقالي: مرجع
+            </div>
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10px]">
+              {MORPHOLOGY_TYPES.map((m) => (
+                <span key={m.id} className="inline-flex items-center gap-1">
+                  <span
+                    className="inline-block w-2 h-2 rounded-xs"
+                    style={{ backgroundColor: m.color }}
+                  />
+                  <span>{m.nameAr}</span>
+                </span>
+              ))}
+            </div>
+            <div className="text-[10px] text-slate-400 leading-snug">
+              قرمزي: رسم حرج يدوي · سماوي: GEE · تركواز متقطع: رياح حية · برتقالي: مرجع
+            </div>
           </div>
         </div>
       </div>

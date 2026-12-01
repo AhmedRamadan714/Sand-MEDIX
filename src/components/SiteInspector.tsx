@@ -154,6 +154,7 @@ export const SiteInspector: React.FC<SiteInspectorProps> = ({
   return (
     <aside
       data-testid="site-inspector"
+      data-selected-site-id={site.id}
       className="bg-[#121722] border border-[#252F42] rounded-lg p-5 space-y-5"
     >
       {/* Header & Zero-Pill Metadata */}
@@ -321,11 +322,14 @@ export const SiteInspector: React.FC<SiteInspectorProps> = ({
           <div dir="ltr" className="text-xl font-mono font-semibold text-slate-100 tabular-nums mt-0.5 text-right">
             {crestH.toFixed(1)} <span className="text-xs font-normal text-slate-400">m</span>
           </div>
-          <div className="text-[11px] font-mono text-slate-400 tabular-nums">
-            <span dir="ltr" className="inline-block">
+          <div className="text-[11px] text-slate-400">
+            <span dir="ltr" className="inline-block font-mono tabular-nums">
               {heightDelta >= 0 ? `+${heightDelta}` : heightDelta} m
             </span>{' '}
-            عن {analysis.baselineEpoch.year}
+            عن{' '}
+            <span dir="ltr" className="font-mono tabular-nums">
+              {analysis.baselineEpoch.year}
+            </span>
           </div>
         </div>
       </div>
@@ -753,8 +757,11 @@ export const SiteInspector: React.FC<SiteInspectorProps> = ({
             <div className="text-[11px] text-cyan-300">
               {hazardAssessment.bearingToTargetDeg}° · {hazardAssessment.directionToTargetAr}
             </div>
-            <div className="text-[10px] text-slate-500 font-mono tabular-nums">
-              انحراف عن ممر الزحف: Δθ = {hazardAssessment.relativeAngleDeg}°
+            <div className="text-[10px] text-slate-500">
+              انحراف عن ممر الزحف:{' '}
+              <span dir="ltr" className="font-mono tabular-nums">
+                Δθ = {hazardAssessment.relativeAngleDeg}°
+              </span>
             </div>
           </div>
 
@@ -762,7 +769,7 @@ export const SiteInspector: React.FC<SiteInspectorProps> = ({
             <div className="text-slate-400 text-[11px]">الزمن المتوقع للوصول (Time to Impact)</div>
             {hazardAssessment.etaYearsTotal !== null ? (
               <>
-                <div className="font-mono text-amber-300 font-semibold tabular-nums">
+                <div className="text-amber-300 font-semibold">
                   {hazardAssessment.etaTextAr}
                 </div>
                 <div className="text-[11px] text-slate-300">

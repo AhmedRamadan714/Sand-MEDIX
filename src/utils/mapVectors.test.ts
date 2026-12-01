@@ -150,6 +150,12 @@ test('computeClusteredMarkerVisibility suppresses stacked SVG icons in dense clu
     { id: 'far', lat: 27.15, lon: 28.28, hasGeometry: true, isSelected: false, isCriticalManual: false },
   ];
 
+  const visZ6 = computeClusteredMarkerVisibility(denseSites, 6);
+  assert.equal(visZ6.get('sel'), 'full');
+  assert.equal(visZ6.get('near1'), 'none');
+  assert.equal(visZ6.get('near2'), 'none');
+  assert.equal(visZ6.get('far'), 'full');
+
   const visZ9 = computeClusteredMarkerVisibility(denseSites, 9);
   assert.equal(visZ9.get('sel'), 'full');
   assert.equal(visZ9.get('near1'), 'dot');

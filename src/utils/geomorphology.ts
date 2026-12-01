@@ -669,6 +669,10 @@ export function computeSiteAnalysis(
 function normalizeRegion(val?: string): RegionId {
   const s = (val ?? '').toLowerCase();
   if (s.includes('sinai') || s.includes('سيناء')) return 'north_sinai';
+  if (s.includes('oweinat') || s.includes('toshka') || s.includes('عوينات') || s.includes('توشكى'))
+    return 'east_oweinat';
+  if (s.includes('natrun') || s.includes('west_nile') || s.includes('نطرون') || s.includes('غرب النيل'))
+    return 'west_nile_natrun';
   if (s.includes('siwa') || s.includes('سيوة')) return 'siwa';
   if (s.includes('farafra') || s.includes('فرافرة')) return 'farafra';
   if (s.includes('kharga') || s.includes('dakhla') || s.includes('خارجة') || s.includes('داخلة'))
@@ -1434,6 +1438,8 @@ const REGION_AR_LABELS: Record<RegionId, string> = {
   kharga_dakhla: 'ممرات الواحات الخارجة والداخلة',
   siwa: 'أطراف سيوة',
   north_sinai: 'أحزمة كثبان شمال سيناء',
+  east_oweinat: 'شرق العوينات وتوشكى',
+  west_nile_natrun: 'غرب النيل ووادي النطرون',
 };
 
 const SOURCE_TIER_AR_LABELS: Record<DataSourceTier, string> = {

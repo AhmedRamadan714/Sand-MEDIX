@@ -8,6 +8,10 @@ import {
   KHARGA_DAKHLA_REFERENCE_SITES,
 } from '../data/khargaDakhlaReference';
 import { SourceTierLabel } from './DataTierText';
+import {
+  DEFAULT_LOADER_DRAFT,
+  type LoaderDraftState,
+} from '../utils/sessionPersistence';
 import { Upload, Trash2, CheckCircle2, AlertTriangle, Download, BookOpen, Compass } from 'lucide-react';
 
 interface DatasetLoaderProps {
@@ -15,6 +19,8 @@ interface DatasetLoaderProps {
   onAddImportedSites: (sites: DuneSite[]) => void;
   onClearImportedSites: () => void;
   onInspectSite: (id: string) => void;
+  draftState?: LoaderDraftState;
+  onChangeDraftState?: (next: LoaderDraftState) => void;
 }
 
 const SAMPLE_GEOJSON = JSON.stringify(
@@ -111,11 +117,29 @@ export const DatasetLoader: React.FC<DatasetLoaderProps> = ({
   onAddImportedSites,
   onClearImportedSites,
   onInspectSite,
+  draftState,
+  onChangeDraftState,
 }) => {
-  const [format, setFormat] = useState<'geojson' | 'csv'>('geojson');
-  const [rawText, setRawText] = useState<string>('');
-  const [errors, setErrors] = useState<string[]>([]);
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [internalDraft, setInternalDraft] = useState<LoaderDraftState>(DEFAULT_LOADER_DRAFT);
+  const draft = draftState ?? internalDraft;
+  const updateDraft = (patch: Partial<LoaderDraftState>) => {
+    const next = { ...draft, ...patch };
+    if (onChangeDraftState) {
+      onChangeDraftState(next);
+    } else {
+      setInternalDraft(next);
+    }
+  };
+
+  const format = draft.format;
+  const rawText = draft.rawText;
+  const errors = draft.errors;
+  const statusMessage = draft.statusMessage;
+
+  const setFormat = (f: 'geojson' | 'csv') => updateDraft({ format: f });
+  const setRawText = (txt: string) => updateDraft({ rawText: txt });
+  const setErrors = (errs: string[]) => updateDraft({ errors: errs });
+  const setStatusMessage = (msg: string | null) => updateDraft({ statusMessage: msg });
 
   const khargaPackLoadedCount = KHARGA_DAKHLA_REFERENCE_SITES.filter((refSite) =>
     importedSites.some((s) => s.id === refSite.id)
@@ -123,33 +147,36 @@ export const DatasetLoader: React.FC<DatasetLoaderProps> = ({
 
   const handleLoadKhargaDakhlaPack = () => {
     onAddImportedSites(KHARGA_DAKHLA_REFERENCE_SITES);
-    setErrors([]);
-    setStatusMessage(
-      `تم إدراج حزمة ممر الخارجة والداخلة المرجعية (${KHARGA_DAKHLA_REFERENCE_SITES.length} مواقع) بوسم «Literature-Calibrated Reference Dataset — Kharga/Dakhla Corridor».`
-    );
+    updateDraft({
+      errors: [],
+      statusMessage: `تم إدراج حزمة ممر الخارجة والداخلة المرجعية (${KHARGA_DAKHLA_REFERENCE_SITES.length} مواقع) بوسم «Literature-Calibrated Reference Dataset — Kharga/Dakhla Corridor».`,
+    });
   };
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.name.toLowerCase().endsWith('.csv')) {
-      setFormat('csv');
-    } else {
-      setFormat('geojson');
-    }
+    const nextFormat: 'geojson' | 'csv' = file.name.toLowerCase().endsWith('.csv')
+      ? 'csv'
+      : 'geojson';
     const reader = new FileReader();
     reader.onload = () => {
-      setRawText(String(reader.result ?? ''));
-      setErrors([]);
-      setStatusMessage(`تم تحميل الملف "${file.name}" في المحرر. اضغط "تحقق ودمج البيانات" لإدراجه.`);
+      updateDraft({
+        format: nextFormat,
+        rawText: String(reader.result ?? ''),
+        errors: [],
+        statusMessage: `تم تحميل الملف "${file.name}" في المحرر. اضغط "تحقق ودمج البيانات" لإدراجه.`,
+      });
     };
     reader.readAsText(file);
   };
 
   const handleParseAndImport = () => {
-    setStatusMessage(null);
     if (!rawText.trim()) {
-      setErrors(['يرجى لصق محتوى GeoJSON أو CSV أو رفع ملف قبل التحقق.']);
+      updateDraft({
+        statusMessage: null,
+        errors: ['يرجى لصق محتوى GeoJSON أو CSV أو رفع ملف قبل التحقق.'],
+      });
       return;
     }
 
@@ -158,15 +185,20 @@ export const DatasetLoader: React.FC<DatasetLoaderProps> = ({
         ? parseGeoJSONToDuneSites(rawText)
         : parseCSVToDuneSites(rawText);
 
-    setErrors(result.errors);
     if (result.sites.length > 0) {
       onAddImportedSites(result.sites);
       const hasLit = result.sites.some((s) => s.sourceTier === 'literature_reference');
-      setStatusMessage(
-        hasLit
+      updateDraft({
+        errors: result.errors,
+        statusMessage: hasLit
           ? `تم التحقق بنجاح وإدراج ${result.sites.length} موقع كبيانات مرجعية معايرة بالأدبيات العلمية.`
-          : `تم التحقق بنجاح وإدراج ${result.sites.length} موقع كبيانات مستوردة موثقة (Verified Import).`
-      );
+          : `تم التحقق بنجاح وإدراج ${result.sites.length} موقع كبيانات مستوردة موثقة (Verified Import).`,
+      });
+    } else {
+      updateDraft({
+        errors: result.errors,
+        statusMessage: null,
+      });
     }
   };
 
@@ -198,7 +230,9 @@ export const DatasetLoader: React.FC<DatasetLoaderProps> = ({
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-[#0B0E14] border border-[#20293A] rounded p-3 text-xs">
           <div>
             <div className="text-slate-400 text-[11px]">عدد الكثبان والممرات</div>
-            <div className="font-mono text-slate-100 tabular-nums mt-0.5">10 مواقع (9 مضلعات + خط قمة)</div>
+            <div className="text-slate-100 mt-0.5">
+              <span dir="ltr" className="font-mono tabular-nums">10</span> مواقع (9 مضلعات + خط قمة)
+            </div>
           </div>
           <div>
             <div className="text-slate-400 text-[11px]">نطاق سرعة الزحف</div>
@@ -208,13 +242,13 @@ export const DatasetLoader: React.FC<DatasetLoaderProps> = ({
           </div>
           <div>
             <div className="text-slate-400 text-[11px]">الاتجاه السائد</div>
-            <div className="font-mono text-cyan-300 tabular-nums mt-0.5">
-              160°–191° (جنوب / جنوب شرق / جنوب غرب)
+            <div className="text-cyan-300 mt-0.5">
+              <span dir="ltr" className="font-mono tabular-nums">160°–191°</span> (جنوب / جنوب شرق / جنوب غرب)
             </div>
           </div>
           <div>
             <div className="text-slate-400 text-[11px]">حالة الإدراج الحالية</div>
-            <div className="font-mono text-violet-300 tabular-nums mt-0.5">
+            <div className="text-violet-300 mt-0.5">
               {khargaPackLoadedCount === 10
                 ? 'مدرجة بالكامل (10/10)'
                 : `${khargaPackLoadedCount}/10 مدرج`}
@@ -249,12 +283,13 @@ export const DatasetLoader: React.FC<DatasetLoaderProps> = ({
           <button
             type="button"
             onClick={() => {
-              setFormat('geojson');
-              setRawText(buildKhargaDakhlaReferenceGeoJSON());
-              setErrors([]);
-              setStatusMessage(
-                'تم تحميل حزمة ممر الخارجة/الداخلة في المحرر بصيغة GeoJSON لمعاينتها أو تعديلها قبل الدمج.'
-              );
+              updateDraft({
+                format: 'geojson',
+                rawText: buildKhargaDakhlaReferenceGeoJSON(),
+                errors: [],
+                statusMessage:
+                  'تم تحميل حزمة ممر الخارجة/الداخلة في المحرر بصيغة GeoJSON لمعاينتها أو تعديلها قبل الدمج.',
+              });
             }}
             className="px-3 py-2 text-xs font-medium text-violet-300 bg-[#181F2D] border border-[#2A364C] rounded hover:border-violet-400/60 transition-colors whitespace-nowrap shrink-0"
           >
@@ -337,9 +372,7 @@ export const DatasetLoader: React.FC<DatasetLoaderProps> = ({
             <button
               type="button"
               onClick={() => {
-                setFormat('geojson');
-                setRawText(SAMPLE_GEOJSON);
-                setErrors([]);
+                updateDraft({ format: 'geojson', rawText: SAMPLE_GEOJSON, errors: [] });
               }}
               className="px-3 py-1.5 text-xs font-medium text-cyan-300 bg-[#181F2D] border border-[#2A364C] rounded hover:border-cyan-500/50 transition-colors whitespace-nowrap shrink-0"
             >
@@ -348,9 +381,7 @@ export const DatasetLoader: React.FC<DatasetLoaderProps> = ({
             <button
               type="button"
               onClick={() => {
-                setFormat('csv');
-                setRawText(SAMPLE_CSV);
-                setErrors([]);
+                updateDraft({ format: 'csv', rawText: SAMPLE_CSV, errors: [] });
               }}
               className="px-3 py-1.5 text-xs font-medium text-cyan-300 bg-[#181F2D] border border-[#2A364C] rounded hover:border-cyan-500/50 transition-colors whitespace-nowrap shrink-0"
             >

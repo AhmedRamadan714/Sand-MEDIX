@@ -1,12 +1,17 @@
-import type { RegionId } from '../types/dune.ts';
+import type { DuneMorphology, RegionId, RiskLevel } from '../types/dune.ts';
 
 export type ObservatoryTab = 'map' | 'monitor' | 'timeline' | 'loader' | 'analyst';
+export type BasemapMode = 'satellite' | 'osm_topo' | 'dark_topo';
 
 export interface ObservatoryUrlState {
   lat?: number;
   lng?: number;
   z?: number;
   region?: RegionId | 'all';
+  morph?: DuneMorphology | 'all';
+  minRate?: number;
+  risk?: RiskLevel | 'all';
+  basemap?: BasemapMode;
   site?: string;
   from?: number;
   to?: number;
@@ -20,7 +25,28 @@ const VALID_REGIONS = new Set<string>([
   'kharga_dakhla',
   'siwa',
   'north_sinai',
+  'east_oweinat',
+  'west_nile_natrun',
 ]);
+
+const VALID_MORPHS = new Set<string>([
+  'all',
+  'barchan',
+  'linear',
+  'star',
+  'transverse',
+  'sand_sheet',
+]);
+
+const VALID_RISKS = new Set<string>([
+  'all',
+  'critical',
+  'high',
+  'moderate',
+  'low',
+]);
+
+const VALID_BASEMAPS = new Set<string>(['satellite', 'osm_topo', 'dark_topo']);
 
 const VALID_TABS = new Set<string>(['map', 'monitor', 'timeline', 'loader', 'analyst']);
 
@@ -58,6 +84,26 @@ export function parseObservatoryUrlState(search: string): ObservatoryUrlState {
     result.region = region as RegionId | 'all';
   }
 
+  const morph = params.get('morph');
+  if (morph && VALID_MORPHS.has(morph)) {
+    result.morph = morph as DuneMorphology | 'all';
+  }
+
+  const minRate = parseBoundedNumber(params.get('minRate'), 0, 50);
+  if (minRate !== undefined) {
+    result.minRate = Number(minRate.toFixed(1));
+  }
+
+  const risk = params.get('risk');
+  if (risk && VALID_RISKS.has(risk)) {
+    result.risk = risk as RiskLevel | 'all';
+  }
+
+  const basemap = params.get('basemap');
+  if (basemap && VALID_BASEMAPS.has(basemap)) {
+    result.basemap = basemap as BasemapMode;
+  }
+
   const site = params.get('site')?.trim();
   if (site && site.length <= 120) {
     result.site = site;
@@ -84,14 +130,56 @@ export function parseObservatoryUrlState(search: string): ObservatoryUrlState {
   return result;
 }
 
-export function serializeObservatoryUrlState(state: ObservatoryUrlState): string {
-  const params = new URLSearchParams();
+const OBSERVATORY_PARAM_KEYS = [
+  'tab',
+  'region',
+  'morph',
+  'minRate',
+  'risk',
+  'basemap',
+  'site',
+  'from',
+  'to',
+  'lat',
+  'lng',
+  'z',
+] as const;
+
+export function serializeObservatoryUrlState(
+  state: ObservatoryUrlState,
+  existingSearch?: string
+): string {
+  const initialQuery = existingSearch
+    ? existingSearch.startsWith('?')
+      ? existingSearch.slice(1)
+      : existingSearch
+    : '';
+  const params = new URLSearchParams(initialQuery);
+  for (const key of OBSERVATORY_PARAM_KEYS) {
+    params.delete(key);
+  }
 
   if (state.tab && state.tab !== 'map') {
     params.set('tab', state.tab);
   }
   if (state.region && state.region !== 'all') {
     params.set('region', state.region);
+  }
+  if (state.morph && state.morph !== 'all') {
+    params.set('morph', state.morph);
+  }
+  if (
+    state.minRate !== undefined &&
+    Number.isFinite(state.minRate) &&
+    state.minRate > 0
+  ) {
+    params.set('minRate', String(state.minRate));
+  }
+  if (state.risk && state.risk !== 'all') {
+    params.set('risk', state.risk);
+  }
+  if (state.basemap && state.basemap !== 'satellite') {
+    params.set('basemap', state.basemap);
   }
   if (state.site) {
     params.set('site', state.site);

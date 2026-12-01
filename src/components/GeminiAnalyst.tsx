@@ -1,6 +1,11 @@
 import React, { useState } from 'react';
 import { DuneSite, SiteComputedAnalysis } from '../types/dune';
 import { parseApiJsonResponse } from '../utils/apiResponse';
+import {
+  DEFAULT_ANALYST_STATE,
+  type AnalystPersistedState,
+  type StructuredAnalystResult,
+} from '../utils/sessionPersistence';
 import { AlertCircle, Loader2, Sparkles } from 'lucide-react';
 
 interface SiteWithAnalysis {
@@ -13,14 +18,8 @@ interface GeminiAnalystProps {
   selectedSiteId: string;
   baselineYear: number;
   targetYear: number;
-}
-
-interface StructuredAnalysisResponse {
-  executiveSummaryAr: string;
-  migrationDynamicsAr: string[];
-  infrastructureExposureAr: string[];
-  explicitAssumptionsAndUncertaintyAr: string[];
-  recommendedMitigationAr: string[];
+  persistedState?: AnalystPersistedState;
+  onChangePersistedState?: (next: AnalystPersistedState) => void;
 }
 
 export const GeminiAnalyst: React.FC<GeminiAnalystProps> = ({
@@ -28,18 +27,31 @@ export const GeminiAnalyst: React.FC<GeminiAnalystProps> = ({
   selectedSiteId,
   baselineYear,
   targetYear,
+  persistedState,
+  onChangePersistedState,
 }) => {
-  const [scope, setScope] = useState<'all_active' | 'selected_only'>('all_active');
-  const [question, setQuestion] = useState<string>(
-    'حلل التباين المكاني في معدلات الزحف السنوي بين الواحات وبحر الرمال الأعظم وشمال سيناء، وحدد المواقع ذات الأولوية القصوى لحماية الطرق والآبار مع بيان حدود عدم اليقين.'
+  const [internalState, setInternalState] = useState<AnalystPersistedState>(
+    DEFAULT_ANALYST_STATE
   );
+  const state = persistedState ?? internalState;
+  const updateState = (patch: Partial<AnalystPersistedState>) => {
+    const next = { ...state, ...patch };
+    if (onChangePersistedState) {
+      onChangePersistedState(next);
+    } else {
+      setInternalState(next);
+    }
+  };
+
+  const scope = state.scope;
+  const question = state.question;
+  const error = state.error;
+  const result = state.result;
+
+  const setScope = (nextScope: 'all_active' | 'selected_only') =>
+    updateState({ scope: nextScope });
+  const setQuestion = (nextQuestion: string) => updateState({ question: nextQuestion });
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<{
-    model: string;
-    generatedAt: string;
-    analysis: StructuredAnalysisResponse;
-  } | null>(null);
 
   const activeItems =
     scope === 'selected_only'
@@ -67,7 +79,7 @@ export const GeminiAnalyst: React.FC<GeminiAnalystProps> = ({
 
   const handleAnalyze = async () => {
     setLoading(true);
-    setError(null);
+    updateState({ error: null });
     try {
       const sitesSummary = activeItems.map(({ site, analysis }) => ({
         id: site.id,
@@ -111,21 +123,20 @@ export const GeminiAnalyst: React.FC<GeminiAnalystProps> = ({
         }),
       });
 
-      const parsed = await parseApiJsonResponse<{
-        model: string;
-        generatedAt: string;
-        analysis: StructuredAnalysisResponse;
-      }>(resp, '/api/analyze');
+      const parsed = await parseApiJsonResponse<StructuredAnalystResult>(resp, '/api/analyze');
       if (!parsed.ok || !parsed.data) {
-        setError(parsed.errorMessage || `فشل طلب التحليل (HTTP ${resp.status}).`);
+        updateState({
+          error: parsed.errorMessage || `فشل طلب التحليل (HTTP ${resp.status}).`,
+        });
         return;
       }
 
-      setResult(parsed.data);
+      updateState({ error: null, result: parsed.data });
     } catch (err: unknown) {
-      setError(
-        err instanceof Error ? err.message : 'تعذر الاتصال بخادم التحليل الجيومورفولوجي.'
-      );
+      updateState({
+        error:
+          err instanceof Error ? err.message : 'تعذر الاتصال بخادم التحليل الجيومورفولوجي.',
+      });
     } finally {
       setLoading(false);
     }
@@ -149,29 +160,39 @@ export const GeminiAnalyst: React.FC<GeminiAnalystProps> = ({
         <div className="grid grid-cols-2 sm:grid-cols-6 gap-3 bg-[#0B0E14] border border-[#20293A] rounded p-3 text-xs">
           <div>
             <div className="text-slate-400 text-[11px]">النطاق الزمني</div>
-            <div className="font-mono text-amber-300 tabular-nums mt-0.5">
+            <div dir="ltr" className="font-mono text-amber-300 tabular-nums mt-0.5 text-right">
               {baselineYear} → {targetYear}
             </div>
           </div>
           <div>
             <div className="text-slate-400 text-[11px]">مرجعية تأسيسية</div>
-            <div className="font-mono text-cyan-300 tabular-nums mt-0.5">{seedCount} مواقع</div>
+            <div className="text-cyan-300 mt-0.5">
+              <span dir="ltr" className="font-mono tabular-nums">{seedCount}</span> مواقع
+            </div>
           </div>
           <div>
             <div className="text-slate-400 text-[11px]">معايرة بالأدبيات</div>
-            <div className="font-mono text-violet-300 tabular-nums mt-0.5">{litRefCount} مواقع</div>
+            <div className="text-violet-300 mt-0.5">
+              <span dir="ltr" className="font-mono tabular-nums">{litRefCount}</span> مواقع
+            </div>
           </div>
           <div>
             <div className="text-slate-400 text-[11px]">مستوردة موثقة</div>
-            <div className="font-mono text-emerald-300 tabular-nums mt-0.5">{verifiedCount} مواقع</div>
+            <div className="text-emerald-300 mt-0.5">
+              <span dir="ltr" className="font-mono tabular-nums">{verifiedCount}</span> مواقع
+            </div>
           </div>
           <div>
             <div className="text-slate-400 text-[11px]">GEE / مراقبة حرجة</div>
-            <div className="font-mono text-rose-300 tabular-nums mt-0.5">{geeAndManualCount} مواقع</div>
+            <div className="text-rose-300 mt-0.5">
+              <span dir="ltr" className="font-mono tabular-nums">{geeAndManualCount}</span> مواقع
+            </div>
           </div>
           <div>
             <div className="text-slate-400 text-[11px]">إسقاطات منمذجة</div>
-            <div className="font-mono text-amber-300 tabular-nums mt-0.5">{projCount} مواقع</div>
+            <div className="text-amber-300 mt-0.5">
+              <span dir="ltr" className="font-mono tabular-nums">{projCount}</span> مواقع
+            </div>
           </div>
         </div>
 

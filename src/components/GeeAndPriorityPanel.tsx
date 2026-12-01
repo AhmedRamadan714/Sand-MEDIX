@@ -17,6 +17,10 @@ import { PriorityBadge, RiskLevelLabel, SourceTierLabel } from './DataTierText';
 import { MapBoundsBox } from './EgyptDuneMap';
 import { parseApiJsonResponse } from '../utils/apiResponse';
 import {
+  DEFAULT_GEE_DRAFT,
+  type GeePanelDraftState,
+} from '../utils/sessionPersistence';
+import {
   AlertCircle,
   CalendarPlus,
   Download,
@@ -72,6 +76,8 @@ interface GeeAndPriorityPanelProps {
   onRemoveMonitoredSite: (siteId: string) => void;
   onInspectOnMap: (siteId: string) => void;
   onStartDrawOnMap: (mode: 'polygon' | 'linestring') => void;
+  draftState?: GeePanelDraftState;
+  onChangeDraftState?: (next: GeePanelDraftState) => void;
 }
 
 const EGYPT_BBOX_PRESETS: Array<{
@@ -114,6 +120,22 @@ const EGYPT_BBOX_PRESETS: Array<{
     maxLon: 25.75,
     maxLat: 29.32,
   },
+  {
+    id: 'east_oweinat',
+    labelAr: 'شرق العوينات وتوشكى',
+    minLon: 28.32,
+    minLat: 22.45,
+    maxLon: 28.68,
+    maxLat: 22.75,
+  },
+  {
+    id: 'west_nile_natrun',
+    labelAr: 'وادي النطرون وغرب النيل',
+    minLon: 30.0,
+    minLat: 30.22,
+    maxLon: 30.35,
+    maxLat: 30.48,
+  },
 ];
 
 export const GeeAndPriorityPanel: React.FC<GeeAndPriorityPanelProps> = ({
@@ -131,25 +153,59 @@ export const GeeAndPriorityPanel: React.FC<GeeAndPriorityPanelProps> = ({
   onRemoveMonitoredSite,
   onInspectOnMap,
   onStartDrawOnMap,
+  draftState,
+  onChangeDraftState,
 }) => {
   const [geeStatus, setGeeStatus] = useState<GeeStatusResponse | null>(null);
   const [statusLoading, setStatusLoading] = useState(true);
   const [statusError, setStatusError] = useState<string | null>(null);
   const statusAbortRef = useRef<AbortController | null>(null);
 
-  const [minLon, setMinLon] = useState<number>(30.42);
-  const [minLat, setMinLat] = useState<number>(25.12);
-  const [maxLon, setMaxLon] = useState<number>(30.68);
-  const [maxLat, setMaxLat] = useState<number>(25.55);
-  const [startYear, setStartYear] = useState<number>(2018);
-  const [endYear, setEndYear] = useState<number>(2024);
+  const [internalDraft, setInternalDraft] = useState<GeePanelDraftState>(DEFAULT_GEE_DRAFT);
+  const draft = draftState ?? internalDraft;
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+
+  const updateDraft = useCallback(
+    (patch: Partial<GeePanelDraftState>) => {
+      const next = { ...draftRef.current, ...patch };
+      if (onChangeDraftState) {
+        onChangeDraftState(next);
+      } else {
+        setInternalDraft(next);
+      }
+    },
+    [onChangeDraftState]
+  );
+
+  const minLon = draft.minLon;
+  const minLat = draft.minLat;
+  const maxLon = draft.maxLon;
+  const maxLat = draft.maxLat;
+  const startYear = draft.startYear;
+  const endYear = draft.endYear;
+  const extractMessage = draft.extractMessage;
+
+  const setMinLon = (val: number) => updateDraft({ minLon: val });
+  const setMinLat = (val: number) => updateDraft({ minLat: val });
+  const setMaxLon = (val: number) => updateDraft({ maxLon: val });
+  const setMaxLat = (val: number) => updateDraft({ maxLat: val });
+  const setStartYear = (val: number) => updateDraft({ startYear: val });
+  const setEndYear = (val: number) => updateDraft({ endYear: val });
+  const setExtractMessage = useCallback(
+    (
+      updater:
+        | GeePanelDraftState['extractMessage']
+        | ((prev: GeePanelDraftState['extractMessage']) => GeePanelDraftState['extractMessage'])
+    ) => {
+      const nextVal =
+        typeof updater === 'function' ? updater(draftRef.current.extractMessage) : updater;
+      updateDraft({ extractMessage: nextVal });
+    },
+    [updateDraft]
+  );
 
   const [extracting, setExtracting] = useState(false);
-  const [extractMessage, setExtractMessage] = useState<{
-    type: 'success' | 'error' | 'unconfigured';
-    text: string;
-    missingVars?: string[];
-  } | null>(null);
 
   // Temporal Reading Update Modal/Row State
   const [editingSiteId, setEditingSiteId] = useState<string | null>(null);
@@ -217,10 +273,12 @@ export const GeeAndPriorityPanel: React.FC<GeeAndPriorityPanelProps> = ({
     const cLat = (mapBounds.minLat + mapBounds.maxLat) / 2;
     const halfLon = Math.min(0.22, (mapBounds.maxLon - mapBounds.minLon) / 2);
     const halfLat = Math.min(0.22, (mapBounds.maxLat - mapBounds.minLat) / 2);
-    setMinLon(Number(Math.max(23.1, cLon - halfLon).toFixed(4)));
-    setMaxLon(Number(Math.min(36.9, cLon + halfLon).toFixed(4)));
-    setMinLat(Number(Math.max(20.1, cLat - halfLat).toFixed(4)));
-    setMaxLat(Number(Math.min(32.9, cLat + halfLat).toFixed(4)));
+    updateDraft({
+      minLon: Number(Math.max(23.1, cLon - halfLon).toFixed(4)),
+      maxLon: Number(Math.min(36.9, cLon + halfLon).toFixed(4)),
+      minLat: Number(Math.max(20.1, cLat - halfLat).toFixed(4)),
+      maxLat: Number(Math.min(32.9, cLat + halfLat).toFixed(4)),
+    });
   };
 
   const handleRunGeeExtraction = async () => {
@@ -437,7 +495,7 @@ export const GeeAndPriorityPanel: React.FC<GeeAndPriorityPanelProps> = ({
               استخراج مضلعات الكثبان النشطة عبر دمج أطياف Sentinel-2 L2A مع نموذج الارتفاع والانحدار Copernicus DEM GLO-30 ضمن نطاق جغرافي داخل مصر.
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
             {statusLoading ? (
               <span className="text-slate-400">فحص حالة اتصال GEE...</span>
             ) : statusError && !geeStatus ? (
@@ -446,7 +504,7 @@ export const GeeAndPriorityPanel: React.FC<GeeAndPriorityPanelProps> = ({
               </span>
             ) : geeStatus?.configured ? (
               <span data-testid="gee-connection-status" className="text-emerald-400">
-                ● متصل ({geeStatus.projectId})
+                ● متصل (<span dir="ltr" className="font-mono">{geeStatus.projectId}</span>)
               </span>
             ) : (
               <span data-testid="gee-connection-status" className="text-amber-400">
@@ -458,7 +516,7 @@ export const GeeAndPriorityPanel: React.FC<GeeAndPriorityPanelProps> = ({
                 type="button"
                 data-testid="retry-gee-status-btn"
                 onClick={() => void checkGeeStatus()}
-                className="inline-flex items-center gap-1 px-2.5 py-1 font-sans text-[11px] font-medium bg-[#181F2D] border border-amber-500/40 rounded text-amber-200 hover:border-amber-400 transition-colors"
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium bg-[#181F2D] border border-amber-500/40 rounded text-amber-200 hover:border-amber-400 transition-colors"
               >
                 <RotateCcw className="w-3 h-3" />
                 <span>إعادة فحص اتصال GEE</span>
@@ -477,10 +535,12 @@ export const GeeAndPriorityPanel: React.FC<GeeAndPriorityPanelProps> = ({
               حالة الربط بـ Google Earth Engine: غير مهيأ بعد (لا يتم توليد بيانات وهمية)
             </div>
             <p className="text-slate-300 leading-relaxed">{geeStatus.messageAr}</p>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-mono text-cyan-300">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-cyan-300">
               <span className="text-slate-400">المتغيرات المطلوبة في بيئة الخادم (Secrets / .env):</span>
               {geeStatus.missingVars.map((v) => (
-                <span key={v}>{v}</span>
+                <span key={v} dir="ltr" className="font-mono">
+                  {v}
+                </span>
               ))}
             </div>
           </div>
@@ -494,10 +554,12 @@ export const GeeAndPriorityPanel: React.FC<GeeAndPriorityPanelProps> = ({
               key={p.id}
               type="button"
               onClick={() => {
-                setMinLon(p.minLon);
-                setMinLat(p.minLat);
-                setMaxLon(p.maxLon);
-                setMaxLat(p.maxLat);
+                updateDraft({
+                  minLon: p.minLon,
+                  minLat: p.minLat,
+                  maxLon: p.maxLon,
+                  maxLat: p.maxLat,
+                });
               }}
               className="px-2.5 py-1 bg-[#181F2D] border border-[#2A364C] rounded text-slate-300 hover:border-sky-400/50 transition-colors"
             >
@@ -637,10 +699,19 @@ export const GeeAndPriorityPanel: React.FC<GeeAndPriorityPanelProps> = ({
                 الرياح الداعمة في نطاق {corridorWind.region.regionNameAr}:
               </span>
               {corridorWind.point ? (
-                <span className="font-mono text-teal-300 tabular-nums">
-                  {corridorWind.point.speedMs.toFixed(1)} m/s · قادم من{' '}
-                  {Math.round(corridorWind.point.fromDeg)}° ({corridorWind.point.fromCompassAr}) ← متجه إلى{' '}
-                  {Math.round(corridorWind.point.towardDeg)}° ({corridorWind.point.towardCompassAr})
+                <span className="text-teal-300">
+                  <span dir="ltr" className="font-mono tabular-nums">
+                    {corridorWind.point.speedMs.toFixed(1)} m/s
+                  </span>{' '}
+                  · قادم من{' '}
+                  <span dir="ltr" className="font-mono tabular-nums">
+                    {Math.round(corridorWind.point.fromDeg)}°
+                  </span>{' '}
+                  ({corridorWind.point.fromCompassAr}) ← متجه إلى{' '}
+                  <span dir="ltr" className="font-mono tabular-nums">
+                    {Math.round(corridorWind.point.towardDeg)}°
+                  </span>{' '}
+                  ({corridorWind.point.towardCompassAr})
                 </span>
               ) : (
                 <span className="text-amber-300">
@@ -649,7 +720,7 @@ export const GeeAndPriorityPanel: React.FC<GeeAndPriorityPanelProps> = ({
               )}
             </div>
             {corridorWind.point && (
-              <span className="text-[10px] text-slate-500 font-mono">
+              <span className="text-[10px] text-slate-500">
                 {corridorWind.point.labelAr} · مؤشر جوي داعم
               </span>
             )}
@@ -671,8 +742,11 @@ export const GeeAndPriorityPanel: React.FC<GeeAndPriorityPanelProps> = ({
             <div className="space-y-1">
               <div>{extractMessage.text}</div>
               {extractMessage.missingVars && extractMessage.missingVars.length > 0 && (
-                <div className="font-mono text-[11px] text-slate-300">
-                  المطلوب: {extractMessage.missingVars.join(' · ')}
+                <div className="text-[11px] text-slate-300">
+                  المطلوب:{' '}
+                  <span dir="ltr" className="font-mono">
+                    {extractMessage.missingVars.join(' · ')}
+                  </span>
                 </div>
               )}
             </div>
@@ -687,12 +761,21 @@ export const GeeAndPriorityPanel: React.FC<GeeAndPriorityPanelProps> = ({
             <h2 className="text-base font-semibold text-slate-100">
               لوحة المراقبة الموحدة: الكثبان الحرجة (Priority Watch) + مستخرجات GEE
             </h2>
-            <div className="flex flex-wrap items-center gap-4 text-xs text-slate-400 font-mono tabular-nums">
-              <span className="text-rose-300">كثبان حرجة بأولوية قصوى: {criticalCount}</span>
+            <div className="flex flex-wrap items-center gap-4 text-xs text-slate-400">
+              <span className="text-rose-300">
+                كثبان حرجة بأولوية قصوى:{' '}
+                <span dir="ltr" className="font-mono tabular-nums">{criticalCount}</span>
+              </span>
               <span>·</span>
-              <span className="text-sky-300">مستخرجات GEE الفضائية: {geeCount}</span>
+              <span className="text-sky-300">
+                مستخرجات GEE الفضائية:{' '}
+                <span dir="ltr" className="font-mono tabular-nums">{geeCount}</span>
+              </span>
               <span>·</span>
-              <span>إجمالي سجل المراقبة الموحد: {sortedMonitored.length}</span>
+              <span>
+                إجمالي سجل المراقبة الموحد:{' '}
+                <span dir="ltr" className="font-mono tabular-nums">{sortedMonitored.length}</span>
+              </span>
             </div>
           </div>
 
@@ -770,8 +853,16 @@ export const GeeAndPriorityPanel: React.FC<GeeAndPriorityPanelProps> = ({
                             <PriorityBadge priority={site.priority} />
                             <SourceTierLabel tier={analysis.effectiveSourceTier} />
                           </div>
-                          <div className="text-[11px] font-mono text-slate-500">
-                            آخر رصد: {analysis.targetEpoch.year} · {site.epochs.length} حقب زمنية
+                          <div className="text-[11px] text-slate-500">
+                            آخر رصد:{' '}
+                            <span dir="ltr" className="font-mono tabular-nums">
+                              {analysis.targetEpoch.year}
+                            </span>{' '}
+                            ·{' '}
+                            <span dir="ltr" className="font-mono tabular-nums">
+                              {site.epochs.length}
+                            </span>{' '}
+                            حقب زمنية
                           </div>
                         </td>
                         <td className="py-3 px-3 whitespace-nowrap">
@@ -799,8 +890,20 @@ export const GeeAndPriorityPanel: React.FC<GeeAndPriorityPanelProps> = ({
                               regPt.gustsMs
                             );
                             return (
-                              <div className="text-[10px] font-mono text-teal-300/90 tabular-nums mt-0.5">
-                                دعم الرياح: {sup.driftSupportScore}% · متجه إلى {Math.round(sup.windTowardDeg)}° (Δθ {sup.alignmentDeltaDeg}°)
+                              <div className="text-[10px] text-teal-300/90 mt-0.5">
+                                دعم الرياح:{' '}
+                                <span dir="ltr" className="font-mono tabular-nums">
+                                  {sup.driftSupportScore}%
+                                </span>{' '}
+                                · متجه إلى{' '}
+                                <span dir="ltr" className="font-mono tabular-nums">
+                                  {Math.round(sup.windTowardDeg)}°
+                                </span>{' '}
+                                (
+                                <span dir="ltr" className="font-mono tabular-nums">
+                                  Δθ {sup.alignmentDeltaDeg}°
+                                </span>
+                                )
                               </div>
                             );
                           })()}

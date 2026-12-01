@@ -6,6 +6,8 @@ export const REGIONAL_WIND_ANCHORS: Record<string, { lat: number; lon: number }>
   great_sand_sea: { lat: 25.25, lon: 25.35 },
   kharga_dakhla: { lat: 24.68, lon: 29.55 },
   north_sinai: { lat: 30.52, lon: 33.45 },
+  east_oweinat: { lat: 22.62, lon: 28.45 },
+  west_nile_natrun: { lat: 30.35, lon: 30.15 },
 };
 
 export function metersPerPixelAtLatZoom(lat: number, zoom: number): number {
@@ -173,6 +175,7 @@ export function computeClusteredMarkerVisibility(
 ): Map<string, 'full' | 'dot' | 'none'> {
   const result = new Map<string, 'full' | 'dot' | 'none'>();
   const placedFullCoords: Array<{ lat: number; lon: number }> = [];
+  const placedDotCoords: Array<{ lat: number; lon: number }> = [];
 
   for (const s of sites) {
     if (s.isSelected || s.isCriticalManual) {
@@ -180,6 +183,8 @@ export function computeClusteredMarkerVisibility(
       placedFullCoords.push({ lat: s.lat, lon: s.lon });
     }
   }
+
+  const effectiveFullSpacingPx = zoomLevel <= 7 ? Math.max(minPixelSpacing, 30) : minPixelSpacing;
 
   for (const s of sites) {
     if (result.has(s.id)) continue;
@@ -194,15 +199,30 @@ export function computeClusteredMarkerVisibility(
     }
 
     const mPerPx = metersPerPixelAtLatZoom(s.lat, zoomLevel);
-    const minDistMeters = mPerPx * minPixelSpacing;
+    const minDistMeters = mPerPx * effectiveFullSpacingPx;
     const minDegApprox = minDistMeters / 111000;
 
-    const collides = placedFullCoords.some(
+    const collidesWithFull = placedFullCoords.some(
       (p) => Math.hypot(s.lat - p.lat, (s.lon - p.lon) * 0.9) < minDegApprox
     );
 
-    if (collides) {
+    if (collidesWithFull) {
+      if (zoomLevel <= 7) {
+        const dotMinDegApprox = (mPerPx * 11) / 111000;
+        const overlapsExisting =
+          placedFullCoords.some(
+            (p) => Math.hypot(s.lat - p.lat, (s.lon - p.lon) * 0.9) < dotMinDegApprox
+          ) ||
+          placedDotCoords.some(
+            (p) => Math.hypot(s.lat - p.lat, (s.lon - p.lon) * 0.9) < dotMinDegApprox
+          );
+        if (overlapsExisting) {
+          result.set(s.id, 'none');
+          continue;
+        }
+      }
       result.set(s.id, 'dot');
+      placedDotCoords.push({ lat: s.lat, lon: s.lon });
     } else {
       result.set(s.id, 'full');
       placedFullCoords.push({ lat: s.lat, lon: s.lon });

@@ -631,3 +631,31 @@ test('EGYPT_BORDER_GEOJSON provides high-resolution closed [lon, lat] national b
   assert.equal(unclosed.valid, false);
   assert.equal(unclosed.isClosed, false);
 });
+
+test('EGYPT_DUNE_SITES includes >= 20 curated sites across all 7 regions with natural geometries and computed morphometrics', async () => {
+  const { EGYPT_DUNE_SITES, REGIONS } = await import('../data/egyptDunes.ts');
+
+  assert.equal(REGIONS.length, 7);
+  assert.ok(EGYPT_DUNE_SITES.length >= 20, `Expected >= 20 sites, got ${EGYPT_DUNE_SITES.length}`);
+
+  const representedRegions = new Set<string>();
+  for (const site of EGYPT_DUNE_SITES) {
+    assert.equal(site.sourceTier, 'curated_seed');
+    assert.ok(site.geometry, `Site ${site.id} missing natural geometry`);
+    assert.ok(site.epochs.length >= 3, `Site ${site.id} has fewer than 3 epochs`);
+    representedRegions.add(site.region);
+
+    const analysis = computeSiteAnalysis(site, 2000, 2024);
+    assert.ok(
+      (analysis.computedAreaM2 ?? 0) > 0 || (analysis.computedCrestLengthM ?? 0) > 0,
+      `Site ${site.id} missing computed area/length`
+    );
+  }
+
+  for (const reg of REGIONS) {
+    assert.ok(
+      representedRegions.has(reg.id),
+      `Region ${reg.id} has no documented dune sites`
+    );
+  }
+});

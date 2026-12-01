@@ -811,7 +811,7 @@ export function buildGeeSandDuneVectorExpression(
                             functionName: 'Filter.greaterThanOrEquals',
                             arguments: {
                               leftField: { constantValue: 'count' },
-                              rightValue: { constantValue: 70 },
+                              rightValue: { constantValue: 20 },
                             },
                           },
                         },
@@ -838,7 +838,7 @@ export function buildGeeSandDuneVectorExpression(
           functionName: 'Collection.limit',
           arguments: {
             collection: { valueReference: 'substantialVectors' },
-            limit: { constantValue: 400 },
+            limit: { constantValue: 800 },
           },
         },
       },
@@ -854,7 +854,7 @@ export function buildGeeSandDuneVectorExpression(
         functionInvocationValue: {
           functionName: 'ErrorMargin',
           arguments: {
-            value: { constantValue: 14 },
+            value: { constantValue: 5 },
           },
         },
       },
@@ -1035,9 +1035,11 @@ function formatEarthEngineApiError(
 
 function inferEgyptRegionId(lat: number, lon: number): string {
   if (lon >= 32.0 && lat >= 29.5) return 'north_sinai';
-  if (lat >= 28.5 && lon <= 27.5) return 'siwa_perimeter';
+  if (lat >= 29.4 && lat <= 31.1 && lon >= 28.8 && lon <= 31.2) return 'west_nile_natrun';
+  if (lat <= 24.0 && lon >= 26.5 && lon <= 31.8) return 'east_oweinat';
+  if (lat >= 28.5 && lon <= 27.5) return 'siwa';
   if (lat <= 26.3 && lon >= 28.4) return 'kharga_dakhla';
-  if (lat >= 26.3 && lat <= 28.3 && lon >= 27.2 && lon <= 29.2) return 'farafra_sand_sea';
+  if (lat >= 26.3 && lat <= 28.3 && lon >= 27.2 && lon <= 29.2) return 'farafra';
   return 'great_sand_sea';
 }
 
@@ -1101,7 +1103,7 @@ export async function runGeeDuneExtraction(
     (f) => f.geometry?.type === 'Polygon' && Array.isArray(f.geometry.coordinates)
   );
   const substantialEnd = rawEndFeatures.filter(
-    (f) => ringApproxAreaM2((f.geometry!.coordinates as [number, number][][])[0]) >= 6500
+    (f) => ringApproxAreaM2((f.geometry!.coordinates as [number, number][][])[0]) >= 2000
   );
   const candidateEndFeatures = substantialEnd.length > 0 ? substantialEnd : rawEndFeatures;
 
@@ -1143,8 +1145,8 @@ export async function runGeeDuneExtraction(
 
       const annualRateMYr = Number((migration.distanceM / spanYears).toFixed(2));
       const isMigrating = Boolean(bestMatch) && migration.distanceM >= 8;
-      // Rank migrating barchan-scale dunes (6,500 - 140,000 m2) ahead of static flats
-      const barchanScaleBonus = outerAreaM2 >= 6500 && outerAreaM2 <= 140000 ? 1 : 0;
+      // Rank migrating barchan-scale dunes (2,000 - 140,000 m2) ahead of static flats
+      const barchanScaleBonus = outerAreaM2 >= 2000 && outerAreaM2 <= 140000 ? 1 : 0;
 
       return {
         outerRing,
@@ -1162,7 +1164,7 @@ export async function runGeeDuneExtraction(
       return b.outerAreaM2 - a.outerAreaM2;
     });
 
-  const normalizedFeatures = trackedCandidates.slice(0, 25).map((item, idx) => {
+  const normalizedFeatures = trackedCandidates.slice(0, 100).map((item, idx) => {
     const { outerRing, currC, migration, annualRateMYr } = item;
     // Keep solid dune body: drop internal classification holes caused by local crest/shadow variance
     const solidRings: [number, number][][] = [outerRing];

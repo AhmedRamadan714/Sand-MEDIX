@@ -37,8 +37,20 @@
 }
 
 .hazard-pick-passthrough .leaflet-marker-pane,
-.hazard-pick-passthrough .leaflet-marker-pane * {
+.hazard-pick-passthrough .leaflet-marker-pane *,
+.hazard-pick-passthrough .leaflet-dunes-geometry-pane,
+.hazard-pick-passthrough .leaflet-dunes-geometry-pane * {
   pointer-events: none !important;
+}
+
+.leaflet-regions-pane,
+.leaflet-dunes-vector-pane,
+.leaflet-dunes-vector-pane * {
+  pointer-events: none !important;
+}
+
+.leaflet-dunes-geometry-pane path.leaflet-interactive {
+  cursor: pointer;
 }
 
 .leaflet-dune-tooltip {

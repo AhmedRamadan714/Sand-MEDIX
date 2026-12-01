@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { generateKeyPairSync } from 'node:crypto';
 import {
   buildGeeSandDuneVectorExpression,
   inspectGeeCredentials,
@@ -140,6 +141,10 @@ test('buildGeeSandDuneVectorExpression constructs 10m Sentinel-2 quartz-sand iso
   assert.equal(expr.values.vectors.functionInvocationValue.functionName, 'Image.reduceToVectors');
   assert.equal(expr.values.vectors.functionInvocationValue.arguments.scale.constantValue, 10);
   assert.equal(expr.values.vectors.functionInvocationValue.arguments.eightConnected.constantValue, true);
+  assert.equal(expr.values.limitedVectors.functionInvocationValue.arguments.limit.constantValue, 800);
+  assert.equal(expr.values.featSimplifyErr.functionInvocationValue.arguments.value.constantValue, 5);
+  const countFilterNode = expr.values.substantialVectors.functionInvocationValue.arguments.filter.functionInvocationValue.arguments.filters.arrayValue.values[0];
+  assert.equal(countFilterNode.functionInvocationValue.arguments.rightValue.constantValue, 20);
   assert.equal(expr.values.featSimplifiedGeom.functionInvocationValue.functionName, 'Geometry.simplify');
 });
 
@@ -182,4 +187,86 @@ test('ringAreaWeightedCentroid computes true geometric center of mass invariant 
   const centroid = ringAreaWeightedCentroid(denseWestSquare);
   assert.ok(Math.abs(centroid.lon - 30.51) < 1e-6, `Expected lon ~30.51, got ${centroid.lon}`);
   assert.ok(Math.abs(centroid.lat - 25.41) < 1e-6, `Expected lat ~25.41, got ${centroid.lat}`);
+});
+
+test('runGeeDuneExtraction preserves small dunes (>= 2000 m2) and returns up to 100 extracted polygons', async () => {
+  const { privateKey } = generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+  });
+
+  // Construct 36 small barchan polygons (~3,300 m2 each, i.e., between 2,000 and 6,500 m2)
+  const makeSquarePolygon = (lon: number, lat: number, dLon: number, dLat: number) => ({
+    type: 'Feature',
+    geometry: {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [lon, lat],
+          [lon + dLon, lat],
+          [lon + dLon, lat + dLat],
+          [lon, lat + dLat],
+          [lon, lat],
+        ],
+      ],
+    },
+    properties: { count: 33 },
+  });
+
+  // ~60m x 55m = ~3,300 m2
+  const dLat = 55 / 111133;
+  const dLon = 60 / (111319 * Math.cos((25.3 * Math.PI) / 180));
+  const shiftLat = -45 / 111133; // ~45m southward shift across 6 years (~7.5 m/yr)
+
+  const startFeatures = Array.from({ length: 36 }, (_, idx) => {
+    const col = idx % 6;
+    const row = Math.floor(idx / 6);
+    return makeSquarePolygon(30.45 + col * 0.012, 25.3 + row * 0.012, dLon, dLat);
+  });
+  const endFeatures = Array.from({ length: 36 }, (_, idx) => {
+    const col = idx % 6;
+    const row = Math.floor(idx / 6);
+    return makeSquarePolygon(30.45 + col * 0.012, 25.3 + row * 0.012 + shiftLat, dLon, dLat);
+  });
+
+  const originalFetch = globalThis.fetch;
+  let computeCall = 0;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes('oauth2.googleapis.com/token')) {
+      return new Response(JSON.stringify({ access_token: 'mock-gee-token' }), { status: 200 });
+    }
+    if (url.includes(':computeFeatures')) {
+      computeCall += 1;
+      const features = computeCall === 1 ? startFeatures : endFeatures;
+      return new Response(JSON.stringify({ features }), { status: 200 });
+    }
+    throw new Error(`Unexpected fetch URL: ${url}`);
+  }) as typeof fetch;
+
+  try {
+    const res = await runGeeDuneExtraction(
+      {
+        minLon: 30.42,
+        minLat: 25.12,
+        maxLon: 30.68,
+        maxLat: 25.55,
+        startYear: 2018,
+        endYear: 2024,
+      },
+      {
+        GEE_SERVICE_ACCOUNT_EMAIL: 'mock@top-glass.iam.gserviceaccount.com',
+        GEE_PRIVATE_KEY: privateKey,
+        GEE_PROJECT_ID: 'top-glass',
+      }
+    );
+
+    assert.equal(res.ok, true);
+    assert.equal(res.geojson.features.length, 36);
+    assert.ok(res.geojson.features.every((f) => f.properties.sourceTier === 'gee_extraction'));
+    assert.ok(res.geojson.features.some((f) => Number(f.properties.annualRateMYr) > 5));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

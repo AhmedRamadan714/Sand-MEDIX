@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useReducer, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import {
   DESERT_HIGHWAYS,
   EGYPT_DUNE_SITES,
@@ -23,19 +23,85 @@ import {
   transitionHazardModeState,
 } from './utils/observatoryAnalytics';
 import {
+  BasemapMode,
   ObservatoryTab,
   parseObservatoryUrlState,
   serializeObservatoryUrlState,
 } from './utils/urlState';
-import { EgyptDuneMap, MapBoundsBox } from './components/EgyptDuneMap';
+import {
+  AnalystPersistedState,
+  GeePanelDraftState,
+  LoaderDraftState,
+  MapLayerPrefs,
+  getSafeLocalStorage,
+  loadImportedSitesFromSession,
+  loadWorkspaceSession,
+  saveImportedSitesToSession,
+  saveWorkspaceSession,
+} from './utils/sessionPersistence';
+import { lazyWithRetry } from './utils/lazyWithRetry';
+import type { MapBoundsBox } from './components/EgyptDuneMap';
+import { AppErrorBoundary } from './components/AppErrorBoundary';
 import { SiteInspector } from './components/SiteInspector';
-import { TimelineAnalytics } from './components/TimelineAnalytics';
-import { DatasetLoader } from './components/DatasetLoader';
-import { GeminiAnalyst } from './components/GeminiAnalyst';
-import { GeeAndPriorityPanel } from './components/GeeAndPriorityPanel';
 import { PriorityBadge, RiskLevelLabel, SourceTierLabel } from './components/DataTierText';
 import { useWindTelemetry } from './hooks/useWindTelemetry';
-import { AlertTriangle, Download, FileSpreadsheet, Globe, X } from 'lucide-react';
+import { AlertTriangle, Download, FileSpreadsheet, FileText, Globe, Loader2, X } from 'lucide-react';
+
+const EgyptDuneMap = lazyWithRetry(() =>
+  import('./components/EgyptDuneMap').then((m) => ({ default: m.EgyptDuneMap }))
+);
+const TimelineAnalytics = lazyWithRetry(() =>
+  import('./components/TimelineAnalytics').then((m) => ({ default: m.TimelineAnalytics }))
+);
+const DatasetLoader = lazyWithRetry(() =>
+  import('./components/DatasetLoader').then((m) => ({ default: m.DatasetLoader }))
+);
+const GeminiAnalyst = lazyWithRetry(() =>
+  import('./components/GeminiAnalyst').then((m) => ({ default: m.GeminiAnalyst }))
+);
+const GeeAndPriorityPanel = lazyWithRetry(() =>
+  import('./components/GeeAndPriorityPanel').then((m) => ({ default: m.GeeAndPriorityPanel }))
+);
+
+function LazyViewFallback({
+  labelAr,
+  heightClass = 'h-64',
+}: {
+  labelAr: string;
+  heightClass?: string;
+}) {
+  const [slowLoad, setSlowLoad] = useState(false);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSlowLoad(true), 7000);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  return (
+    <div
+      className={`${heightClass} bg-[#121722] border border-[#252F42] rounded-lg flex flex-col items-center justify-center gap-3 p-4 text-xs text-slate-300 text-center`}
+    >
+      <div className="flex items-center gap-2">
+        <Loader2 className="w-4 h-4 animate-spin text-amber-400" />
+        <span>{labelAr}</span>
+      </div>
+      {slowLoad && (
+        <div className="space-y-2">
+          <p className="text-[11px] text-slate-400">
+            استغرق تحميل هذه الوحدة وقتاً أطول من المعتاد.
+          </p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="px-3 py-1.5 text-[11px] font-semibold bg-amber-500 text-slate-950 rounded hover:bg-amber-400 transition-colors"
+          >
+            إعادة تحميل الصفحة
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
 
 type ActiveTab = ObservatoryTab;
 
@@ -43,8 +109,9 @@ const MONITORED_STORAGE_KEY = 'egypt-dune-monitored-sites-v1';
 
 function loadPersistedMonitoredSites(): DuneSite[] {
   try {
-    if (typeof window === 'undefined' || !window.localStorage) return [];
-    const raw = window.localStorage.getItem(MONITORED_STORAGE_KEY);
+    const ls = getSafeLocalStorage();
+    if (!ls) return [];
+    const raw = ls.getItem(MONITORED_STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return sanitizeMonitoredSites(parsed);
@@ -64,23 +131,41 @@ function readInitialUrlState() {
 
 export default function App() {
   const [initialUrlState] = useState(readInitialUrlState);
+  const [initialWorkspaceSession] = useState(loadWorkspaceSession);
   const [activeTab, setActiveTab] = useState<ActiveTab>(initialUrlState.tab ?? 'map');
   const [seedSites, setSeedSites] = useState<DuneSite[]>(EGYPT_DUNE_SITES);
-  const [importedSites, setImportedSites] = useState<DuneSite[]>([]);
+  const [importedSites, setImportedSites] = useState<DuneSite[]>(loadImportedSitesFromSession);
   const [monitoredSites, setMonitoredSites] = useState<DuneSite[]>(loadPersistedMonitoredSites);
 
   const [regionFilter, setRegionFilter] = useState<RegionId | 'all'>(
-    initialUrlState.region ?? 'all'
+    initialUrlState.region ?? initialWorkspaceSession.regionFilter
   );
-  const [morphologyFilter, setMorphologyFilter] = useState<DuneMorphology | 'all'>('all');
-  const [minRateFilter, setMinRateFilter] = useState<number>(0);
-  const [riskFilter, setRiskFilter] = useState<RiskLevel | 'all'>('all');
+  const [morphologyFilter, setMorphologyFilter] = useState<DuneMorphology | 'all'>(
+    initialUrlState.morph ?? initialWorkspaceSession.morphologyFilter
+  );
+  const [minRateFilter, setMinRateFilter] = useState<number>(
+    initialUrlState.minRate ?? initialWorkspaceSession.minRateFilter
+  );
+  const [riskFilter, setRiskFilter] = useState<RiskLevel | 'all'>(
+    initialUrlState.risk ?? initialWorkspaceSession.riskFilter
+  );
+
+  const [basemap, setBasemap] = useState<BasemapMode>(
+    initialUrlState.basemap ?? initialWorkspaceSession.basemap
+  );
+  const [layerPrefs, setLayerPrefs] = useState<MapLayerPrefs>(initialWorkspaceSession.layers);
+  const [analystState, setAnalystState] = useState<AnalystPersistedState>(
+    initialWorkspaceSession.analyst
+  );
+  const [loaderDraft, setLoaderDraft] = useState<LoaderDraftState>(initialWorkspaceSession.loader);
+  const [geeDraft, setGeeDraft] = useState<GeePanelDraftState>(initialWorkspaceSession.gee);
 
   const [baselineYear, setBaselineYear] = useState<number>(initialUrlState.from ?? 1984);
   const [targetYear, setTargetYear] = useState<number>(initialUrlState.to ?? 2024);
 
   const [mapBounds, setMapBounds] = useState<MapBoundsBox | null>(null);
   const [requestedDrawMode, setRequestedDrawMode] = useState<'polygon' | 'linestring' | null>(null);
+  const [focusRequest, setFocusRequest] = useState<{ siteId: string; nonce: number } | null>(null);
   const [viewport, setViewport] = useState<{ lat?: number; lng?: number; z?: number }>({
     lat: initialUrlState.lat,
     lng: initialUrlState.lng,
@@ -93,6 +178,15 @@ export default function App() {
   });
   const { hazardToolActive, hazardTarget } = hazardMode;
   const [storageWarning, setStorageWarning] = useState<string | null>(null);
+  const [docxDownloading, setDocxDownloading] = useState(false);
+  const [docxError, setDocxError] = useState<string | null>(null);
+  const mapSectionRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      window.__DUNE_APP_MOUNTED__ = true;
+    }
+  }, []);
 
   const initialMapCenter = useMemo(
     () =>
@@ -104,13 +198,47 @@ export default function App() {
   const initialMapZoom = viewport.z ?? null;
 
   useEffect(() => {
-    const res = persistMonitoredSitesToStorage(MONITORED_STORAGE_KEY, monitoredSites);
+    const safeStorage = getSafeLocalStorage();
+    if (!safeStorage) return;
+    const res = persistMonitoredSitesToStorage(
+      MONITORED_STORAGE_KEY,
+      monitoredSites,
+      safeStorage
+    );
     if (!res.ok) {
       setStorageWarning(res.warningMessageAr);
     } else {
       setStorageWarning(null);
     }
   }, [monitoredSites]);
+
+  useEffect(() => {
+    saveImportedSitesToSession(importedSites);
+  }, [importedSites]);
+
+  useEffect(() => {
+    saveWorkspaceSession({
+      basemap,
+      layers: layerPrefs,
+      regionFilter,
+      morphologyFilter,
+      minRateFilter,
+      riskFilter,
+      analyst: analystState,
+      loader: loaderDraft,
+      gee: geeDraft,
+    });
+  }, [
+    basemap,
+    layerPrefs,
+    regionFilter,
+    morphologyFilter,
+    minRateFilter,
+    riskFilter,
+    analystState,
+    loaderDraft,
+    geeDraft,
+  ]);
 
   const allSites = useMemo(() => {
     const combined = [...monitoredSites, ...importedSites, ...seedSites];
@@ -190,16 +318,23 @@ export default function App() {
   useEffect(() => {
     if (typeof window === 'undefined') return;
     try {
-      const qs = serializeObservatoryUrlState({
-        tab: activeTab,
-        region: regionFilter,
-        site: resolvedSiteId,
-        from: baselineYear,
-        to: targetYear,
-        lat: viewport.lat,
-        lng: viewport.lng,
-        z: viewport.z,
-      });
+      const qs = serializeObservatoryUrlState(
+        {
+          tab: activeTab,
+          region: regionFilter,
+          morph: morphologyFilter,
+          minRate: minRateFilter,
+          risk: riskFilter,
+          basemap,
+          site: resolvedSiteId,
+          from: baselineYear,
+          to: targetYear,
+          lat: viewport.lat,
+          lng: viewport.lng,
+          z: viewport.z,
+        },
+        window.location.search
+      );
       const nextUrl = `${window.location.pathname}${qs}${window.location.hash}`;
       const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
       if (nextUrl !== currentUrl) {
@@ -208,7 +343,18 @@ export default function App() {
     } catch {
       // Ignore history API restrictions
     }
-  }, [activeTab, regionFilter, resolvedSiteId, baselineYear, targetYear, viewport]);
+  }, [
+    activeTab,
+    regionFilter,
+    morphologyFilter,
+    minRateFilter,
+    riskFilter,
+    basemap,
+    resolvedSiteId,
+    baselineYear,
+    targetYear,
+    viewport,
+  ]);
 
   const handleViewportChange = useCallback((lat: number, lng: number, z: number) => {
     setViewport((prev) =>
@@ -279,15 +425,39 @@ export default function App() {
       setSelectedSiteId(id);
       const targetItem = analyzedSites.find((item) => item.site.id === id);
       if (targetItem) {
+        if (regionFilter !== 'all' && targetItem.site.region !== regionFilter) {
+          setRegionFilter('all');
+        }
+        if (morphologyFilter !== 'all' && targetItem.site.morphology !== morphologyFilter) {
+          setMorphologyFilter('all');
+        }
+        if (targetItem.analysis.interval.annualRateMYr < minRateFilter) {
+          setMinRateFilter(0);
+        }
+        if (riskFilter !== 'all' && targetItem.analysis.risk.level !== riskFilter) {
+          setRiskFilter('all');
+        }
+        const targetZoom = targetItem.site.geometry?.type === 'LineString' ? 13 : 14;
         setViewport((prev) => ({
           lat: Number(targetItem.analysis.targetEpoch.lat.toFixed(4)),
           lng: Number(targetItem.analysis.targetEpoch.lon.toFixed(4)),
-          z: Math.max(prev.z ?? 6, 13),
+          z: Math.max(prev.z ?? 6, targetZoom),
         }));
       }
+      setFocusRequest({ siteId: id, nonce: Date.now() + Math.random() });
       setActiveTab('map');
+      if (typeof window !== 'undefined') {
+        window.requestAnimationFrame(() => {
+          const el = mapSectionRef.current;
+          if (!el) return;
+          const rect = el.getBoundingClientRect();
+          if (rect.top < 64 || rect.top > window.innerHeight * 0.6) {
+            el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }
+        });
+      }
     },
-    [analyzedSites]
+    [analyzedSites, regionFilter, morphologyFilter, minRateFilter, riskFilter]
   );
 
   const wind = useWindTelemetry(
@@ -407,6 +577,30 @@ export default function App() {
     URL.revokeObjectURL(url);
   };
 
+  const handleDownloadDocxReport = async () => {
+    setDocxDownloading(true);
+    setDocxError(null);
+    try {
+      const response = await fetch('/api/report/docx');
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'تقرير_مرصد_الكثبان_الرملية_في_مصر.docx';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch {
+      setDocxError('تعذر تنزيل التقرير الأكاديمي (.docx) حالياً. تحقق من اتصال الخادم ثم أعد المحاولة.');
+    } finally {
+      setDocxDownloading(false);
+    }
+  };
+
   const resetFilters = useCallback(() => {
     setRegionFilter('all');
     setMorphologyFilter('all');
@@ -437,10 +631,10 @@ export default function App() {
             مرصد الكثبان الرملية · مصر
           </a>
 
-          {/* Zone 2: 5 concise single-line nav links */}
+          {/* Zone 2: 5 concise single-line nav links (wrap cleanly on narrow mobile viewports without clipping) */}
           <nav
             aria-label="التنقل الرئيسي"
-            className="order-3 lg:order-2 w-full lg:w-auto min-w-0 flex items-center gap-4 sm:gap-6 overflow-x-auto text-xs sm:text-sm font-medium pt-2 lg:pt-0 border-t border-[#1E2738] lg:border-t-0"
+            className="order-3 lg:order-2 w-full lg:w-auto min-w-0 flex flex-wrap lg:flex-nowrap items-center gap-x-3 gap-y-2 sm:gap-5 text-xs sm:text-sm font-medium pt-2 lg:pt-0 border-t border-[#1E2738] lg:border-t-0"
           >
             <button
               type="button"
@@ -523,23 +717,43 @@ export default function App() {
               مرصد الكثبان الرملية وحركتها في مصر (Egypt Sand Dune &amp; Migration Observatory)
             </h1>
             <p className="text-xs text-slate-400 leading-relaxed">
-              تصنيف مورفولوجي وحساب معدلات الزحف السنوي (m/yr) والانحراف السمتي (°) عبر بحر الرمال الأعظم، الفرافرة، ممرات الخارجة والداخلة، سيوة، وشمال سيناء — وفق إحداثيات WGS84 / UTM.
+              تصنيف مورفولوجي وحساب معدلات الزحف السنوي (m/yr) والانحراف السمتي (°) عبر بحر الرمال الأعظم، الفرافرة، ممرات الخارجة والداخلة، سيوة، شرق العوينات وتوشكى، غرب النيل ووادي النطرون، وشمال سيناء — وفق إحداثيات WGS84 / UTM.
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-4 text-xs text-slate-400 font-mono tabular-nums">
-            <span>المواقع النشطة: {filteredItems.length}/{allSites.length}</span>
+          <div className="flex flex-wrap items-center gap-4 text-xs text-slate-400">
+            <span>
+              المواقع النشطة:{' '}
+              <span dir="ltr" className="font-mono tabular-nums text-slate-200">
+                {filteredItems.length}/{allSites.length}
+              </span>
+            </span>
             <span aria-hidden="true">·</span>
             <span>
-              الفترة: {baselineYear} → {targetYear}
+              الفترة:{' '}
+              <span dir="ltr" className="font-mono tabular-nums text-slate-200">
+                {baselineYear} → {targetYear}
+              </span>
             </span>
             <span aria-hidden="true">·</span>
             <span className={monitoredSites.length > 0 ? 'text-rose-300' : 'text-cyan-400'}>
-              {monitoredSites.length > 0
-                ? `${monitoredSites.length} سجل مراقبة حرج/GEE`
-                : importedSites.length > 0
-                  ? `${importedSites.length} موقع مضاف`
-                  : 'خط أساس مرجعي'}
+              {monitoredSites.length > 0 ? (
+                <>
+                  <span dir="ltr" className="font-mono tabular-nums">
+                    {monitoredSites.length}
+                  </span>{' '}
+                  سجل مراقبة حرج/GEE
+                </>
+              ) : importedSites.length > 0 ? (
+                <>
+                  <span dir="ltr" className="font-mono tabular-nums">
+                    {importedSites.length}
+                  </span>{' '}
+                  موقع مضاف
+                </>
+              ) : (
+                'خط أساس مرجعي'
+              )}
             </span>
           </div>
         </section>
@@ -604,7 +818,7 @@ export default function App() {
                 onChange={(e) => setRegionFilter(e.target.value as RegionId | 'all')}
                 className="w-full px-2.5 py-1.5 bg-[#090D14] border border-[#252F42] rounded text-xs text-slate-200 focus:outline-none focus:border-amber-500"
               >
-                <option value="all">جميع الأقاليم الخمسة</option>
+                <option value="all">جميع الأقاليم السبعة ({REGIONS.length})</option>
                 {REGIONS.map((r) => (
                   <option key={r.id} value={r.id}>
                     {r.nameAr}
@@ -640,7 +854,7 @@ export default function App() {
                 id="filter-speed"
                 value={minRateFilter}
                 onChange={(e) => setMinRateFilter(Number(e.target.value))}
-                className="w-full px-2.5 py-1.5 bg-[#090D14] border border-[#252F42] rounded text-xs text-slate-200 font-mono focus:outline-none focus:border-amber-500"
+                className="w-full px-2.5 py-1.5 bg-[#090D14] border border-[#252F42] rounded text-xs text-slate-200 focus:outline-none focus:border-amber-500"
               >
                 <option value={0}>الكل (≥ 0 m/yr)</option>
                 <option value={5}>متوسط فأعلى (≥ 5 m/yr)</option>
@@ -679,7 +893,7 @@ export default function App() {
                   setBaselineYear(b);
                   setTargetYear(t);
                 }}
-                className="w-full px-2.5 py-1.5 bg-[#090D14] border border-[#252F42] rounded text-xs text-slate-200 font-mono focus:outline-none focus:border-amber-500"
+                className="w-full px-2.5 py-1.5 bg-[#090D14] border border-[#252F42] rounded text-xs text-slate-200 focus:outline-none focus:border-amber-500"
               >
                 <option value="1984-2024">1984 → 2024 (40y)</option>
                 <option value="1995-2024">1995 → 2024 (29y)</option>
@@ -705,40 +919,61 @@ export default function App() {
         {activeTab === 'map' && (
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
             <div className="xl:col-span-7 space-y-5">
-              <EgyptDuneMap
-                items={filteredItems}
-                selectedSiteId={activeSelected?.site.id ?? ''}
-                onSelectSite={handleSelectSite}
-                activeRegionFilter={regionFilter}
-                baselineYear={baselineYear}
-                targetYear={targetYear}
-                regionalWinds={wind.regionalWinds}
-                selectedSiteWind={wind.activeSiteWindPoint}
-                selectedSiteWindForecast={wind.siteWindForecast}
-                windTimeMode={wind.windTimeMode}
-                windSlotIndex={wind.windSlotIndex}
-                windLoading={wind.siteWindLoading}
-                windError={wind.regionalError}
-                onChangeWindTimeMode={wind.setWindTimeMode}
-                onChangeWindSlotIndex={wind.setWindSlotIndex}
-                onRetryWind={wind.refreshWind}
-                onSaveManualThreat={handleSaveManualThreat}
-                requestedDrawMode={requestedDrawMode}
-                onClearRequestedDrawMode={handleClearRequestedDrawMode}
-                onMapBoundsChange={setMapBounds}
-                initialCenter={initialMapCenter}
-                initialZoom={initialMapZoom}
-                onViewportChange={handleViewportChange}
-                hazardTarget={hazardTarget}
-                hazardToolActive={hazardToolActive}
-                onToggleHazardTool={handleToggleHazardTool}
-                onStartHazardPick={handleStartHazardPick}
-                onCancelHazardMode={handleCancelHazardMode}
-                onPickHazardTarget={handlePickHazardTarget}
-                onQuickReset={handleQuickReset}
-                hasGeeSites={hasGeeSites}
-                onClearGeeSites={handleClearGeeSites}
-              />
+              <div ref={mapSectionRef} className="scroll-mt-20">
+                <AppErrorBoundary
+                  compact
+                  titleAr="تعذر تحميل محرك الخريطة الفضائية في هذه الجلسة"
+                >
+                  <Suspense
+                    fallback={
+                      <LazyViewFallback
+                        labelAr="جاري تحميل محرك الخريطة الفضائية..."
+                        heightClass="h-[440px] sm:h-[520px] lg:h-[620px]"
+                      />
+                    }
+                  >
+                    <EgyptDuneMap
+                      items={filteredItems}
+                      selectedSiteId={activeSelected?.site.id ?? ''}
+                      onSelectSite={handleSelectSite}
+                      activeRegionFilter={regionFilter}
+                      baselineYear={baselineYear}
+                      targetYear={targetYear}
+                      regionalWinds={wind.regionalWinds}
+                      selectedSiteWind={wind.activeSiteWindPoint}
+                      selectedSiteWindForecast={wind.siteWindForecast}
+                      windTimeMode={wind.windTimeMode}
+                      windSlotIndex={wind.windSlotIndex}
+                      windLoading={wind.siteWindLoading}
+                      windError={wind.regionalError}
+                      onChangeWindTimeMode={wind.setWindTimeMode}
+                      onChangeWindSlotIndex={wind.setWindSlotIndex}
+                      onRetryWind={wind.refreshWind}
+                      onSaveManualThreat={handleSaveManualThreat}
+                      requestedDrawMode={requestedDrawMode}
+                      onClearRequestedDrawMode={handleClearRequestedDrawMode}
+                      onMapBoundsChange={setMapBounds}
+                      initialCenter={initialMapCenter}
+                      initialZoom={initialMapZoom}
+                      onViewportChange={handleViewportChange}
+                      basemap={basemap}
+                      onChangeBasemap={setBasemap}
+                      layerPrefs={layerPrefs}
+                      onChangeLayerPrefs={setLayerPrefs}
+                      focusRequest={focusRequest}
+                      hazardTarget={hazardTarget}
+                      hazardToolActive={hazardToolActive}
+                      onToggleHazardTool={handleToggleHazardTool}
+                      onStartHazardPick={handleStartHazardPick}
+                      onCancelHazardMode={handleCancelHazardMode}
+                      onPickHazardTarget={handlePickHazardTarget}
+                      onQuickReset={handleQuickReset}
+                      hasGeeSites={hasGeeSites}
+                      onClearGeeSites={handleClearGeeSites}
+                    />
+                  </Suspense>
+                </AppErrorBoundary>
+              </div>
 
               {/* Filtered Sites Index Table */}
               <div className="bg-[#121722] border border-[#252F42] rounded-lg overflow-hidden">
@@ -779,8 +1014,34 @@ export default function App() {
                       <FileSpreadsheet className="w-3.5 h-3.5" />
                       <span>تصدير تقرير (CSV)</span>
                     </button>
+                    <button
+                      type="button"
+                      data-testid="download-docx-report-btn"
+                      onClick={handleDownloadDocxReport}
+                      disabled={docxDownloading}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-200 bg-[#181F2D] border border-[#2A364C] rounded hover:border-amber-400/60 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+                    >
+                      {docxDownloading ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <FileText className="w-3.5 h-3.5 text-amber-300" />
+                      )}
+                      <span>التقرير الأكاديمي (.docx)</span>
+                    </button>
                   </div>
                 </div>
+                {docxError && (
+                  <div className="px-4 py-2 bg-rose-950/40 border-b border-rose-500/30 text-[11px] text-rose-200 flex items-center justify-between gap-2">
+                    <span>{docxError}</span>
+                    <button
+                      type="button"
+                      onClick={() => setDocxError(null)}
+                      className="text-rose-300 hover:text-rose-100"
+                    >
+                      إغلاق
+                    </button>
+                  </div>
+                )}
 
                 {filteredItems.length === 0 ? (
                   <div className="p-8 text-center space-y-3 text-xs text-slate-400">
@@ -798,11 +1059,11 @@ export default function App() {
                     <table className="w-full text-right text-xs">
                       <thead className="bg-[#0B0E14] text-slate-400 border-b border-[#252F42]">
                         <tr>
-                          <th className="py-2.5 px-3 font-medium">الموقع والإقليم</th>
-                          <th className="py-2.5 px-3 font-medium">التصنيف</th>
-                          <th className="py-2.5 px-3 font-medium">المعدل (m/yr)</th>
-                          <th className="py-2.5 px-3 font-medium">السمت</th>
-                          <th className="py-2.5 px-3 font-medium">الخطورة والمصدر</th>
+                          <th className="py-2.5 px-2.5 sm:px-3 font-medium">الموقع والإقليم</th>
+                          <th className="py-2.5 px-2.5 sm:px-3 font-medium">التصنيف</th>
+                          <th className="py-2.5 px-2.5 sm:px-3 font-medium">المعدل (m/yr)</th>
+                          <th className="py-2.5 px-2.5 sm:px-3 font-medium">السمت</th>
+                          <th className="py-2.5 px-2.5 sm:px-3 font-medium">الخطورة والمصدر</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#1D2535]">
@@ -813,21 +1074,35 @@ export default function App() {
                           return (
                             <tr
                               key={site.id}
-                              className={`transition-colors ${
+                              data-testid={`site-row-${site.id}`}
+                              data-selected={isSelected ? 'true' : 'false'}
+                              aria-selected={isSelected}
+                              onClick={() => handleInspectSiteOnMap(site.id)}
+                              className={`cursor-pointer transition-colors ${
                                 isSelected
-                                  ? 'bg-amber-500/10'
+                                  ? 'bg-amber-500/15 border-s-4 border-s-amber-400 ring-1 ring-inset ring-amber-400/35'
                                   : site.priority === 'critical'
                                     ? 'bg-rose-500/5 hover:bg-rose-500/10'
                                     : 'hover:bg-[#171E2C]'
                               }`}
                             >
-                              <td className="py-2.5 px-3">
+                              <td className="py-2.5 px-2.5 sm:px-3 min-w-[165px]">
                                 <button
                                   type="button"
-                                  onClick={() => setSelectedSiteId(site.id)}
-                                  className="text-right block w-full focus:outline-none"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleInspectSiteOnMap(site.id);
+                                  }}
+                                  className="text-right block w-full focus:outline-none focus-visible:underline"
                                 >
-                                  <div className="font-medium text-slate-100">{site.nameAr}</div>
+                                  <div className="flex flex-wrap items-center gap-1.5 font-medium text-slate-100">
+                                    <span>{site.nameAr}</span>
+                                    {isSelected && (
+                                      <span className="text-[10px] font-semibold text-amber-300">
+                                        · محدد
+                                      </span>
+                                    )}
+                                  </div>
                                   <div className="text-[11px] text-slate-400">{reg?.nameAr}</div>
                                   {site.priority === 'critical' && (
                                     <div className="mt-0.5">
@@ -836,17 +1111,17 @@ export default function App() {
                                   )}
                                 </button>
                               </td>
-                              <td className="py-2.5 px-3 text-slate-300 whitespace-nowrap">
+                              <td className="py-2.5 px-2.5 sm:px-3 text-slate-300">
                                 {morph?.nameAr}
                               </td>
-                              <td dir="ltr" className="py-2.5 px-3 font-mono text-amber-300 tabular-nums whitespace-nowrap text-right">
+                              <td dir="ltr" className="py-2.5 px-2.5 sm:px-3 font-mono text-amber-300 tabular-nums whitespace-nowrap text-right">
                                 {analysis.interval.annualRateMYr.toFixed(2)} ±{' '}
                                 {analysis.interval.rateUncertaintyMYr.toFixed(2)}
                               </td>
-                              <td dir="ltr" className="py-2.5 px-3 font-mono text-cyan-300 tabular-nums whitespace-nowrap text-right">
+                              <td dir="ltr" className="py-2.5 px-2.5 sm:px-3 font-mono text-cyan-300 tabular-nums whitespace-nowrap text-right">
                                 {analysis.interval.azimuthDeg.toFixed(1)}°
                               </td>
-                              <td className="py-2.5 px-3 space-y-0.5 whitespace-nowrap">
+                              <td className="py-2.5 px-2.5 sm:px-3 space-y-1 min-w-[180px]">
                                 <div>
                                   <RiskLevelLabel
                                     level={analysis.risk.level}
@@ -897,66 +1172,90 @@ export default function App() {
 
         {/* View 2: Unified GEE Automated Extraction & Critical Threat Priority Board */}
         {activeTab === 'monitor' && (
-          <GeeAndPriorityPanel
-            monitoredItems={unifiedMonitorItems}
-            baselineYear={baselineYear}
-            targetYear={targetYear}
-            mapBounds={mapBounds}
-            regionalWinds={wind.regionalWinds}
-            windTimeMode={wind.windTimeMode}
-            windSlotIndex={wind.windSlotIndex}
-            onAddGeeSites={handleAddGeeSites}
-            onClearGeeSites={handleClearGeeSites}
-            onUpdateEpochReading={handleUpdateEpochReading}
-            onTogglePriority={handleTogglePriority}
-            onRemoveMonitoredSite={handleRemoveMonitoredSite}
-            onInspectOnMap={handleInspectSiteOnMap}
-            onStartDrawOnMap={(mode) => {
-              dispatchHazard({ type: 'cancel_or_clear' });
-              setActiveTab('map');
-              setRequestedDrawMode(mode);
-            }}
-          />
+          <AppErrorBoundary compact titleAr="تعذر تحميل لوحة المراقبة الموحدة و GEE">
+            <Suspense
+              fallback={<LazyViewFallback labelAr="جاري تحميل لوحة المراقبة الموحدة و GEE..." />}
+            >
+              <GeeAndPriorityPanel
+                monitoredItems={unifiedMonitorItems}
+                baselineYear={baselineYear}
+                targetYear={targetYear}
+                mapBounds={mapBounds}
+                regionalWinds={wind.regionalWinds}
+                windTimeMode={wind.windTimeMode}
+                windSlotIndex={wind.windSlotIndex}
+                onAddGeeSites={handleAddGeeSites}
+                onClearGeeSites={handleClearGeeSites}
+                onUpdateEpochReading={handleUpdateEpochReading}
+                onTogglePriority={handleTogglePriority}
+                onRemoveMonitoredSite={handleRemoveMonitoredSite}
+                onInspectOnMap={handleInspectSiteOnMap}
+                onStartDrawOnMap={(mode) => {
+                  dispatchHazard({ type: 'cancel_or_clear' });
+                  setActiveTab('map');
+                  setRequestedDrawMode(mode);
+                }}
+                draftState={geeDraft}
+                onChangeDraftState={setGeeDraft}
+              />
+            </Suspense>
+          </AppErrorBoundary>
         )}
 
         {/* View 3: Historical Timeline & Migration Analytics */}
         {activeTab === 'timeline' && (
-          <TimelineAnalytics
-            items={filteredItems.length > 0 ? filteredItems : analyzedSites}
-            selectedSiteId={activeSelected?.site.id ?? ''}
-            onSelectSite={(id) => setSelectedSiteId(id)}
-            baselineYear={baselineYear}
-            targetYear={targetYear}
-            onChangeBaselineYear={setBaselineYear}
-            onChangeTargetYear={setTargetYear}
-          />
+          <AppErrorBoundary compact titleAr="تعذر تحميل السجل الزمني والتحليلات">
+            <Suspense fallback={<LazyViewFallback labelAr="جاري تحميل السجل الزمني والتحليلات..." />}>
+              <TimelineAnalytics
+                items={filteredItems.length > 0 ? filteredItems : analyzedSites}
+                selectedSiteId={activeSelected?.site.id ?? ''}
+                onSelectSite={(id) => setSelectedSiteId(id)}
+                baselineYear={baselineYear}
+                targetYear={targetYear}
+                onChangeBaselineYear={setBaselineYear}
+                onChangeTargetYear={setTargetYear}
+              />
+            </Suspense>
+          </AppErrorBoundary>
         )}
 
         {/* View 4: Verified GeoJSON / CSV Dataset Loader */}
         {activeTab === 'loader' && (
-          <DatasetLoader
-            importedSites={importedSites}
-            onAddImportedSites={(sites) => {
-              setImportedSites((prev) => {
-                const map = new Map(prev.map((s) => [s.id, s]));
-                sites.forEach((s) => map.set(s.id, s));
-                return Array.from(map.values());
-              });
-              if (sites[0]) setSelectedSiteId(sites[0].id);
-            }}
-            onClearImportedSites={() => setImportedSites([])}
-            onInspectSite={handleInspectSiteOnMap}
-          />
+          <AppErrorBoundary compact titleAr="تعذر تحميل أداة استيراد البيانات">
+            <Suspense fallback={<LazyViewFallback labelAr="جاري تحميل أداة استيراد البيانات..." />}>
+              <DatasetLoader
+                importedSites={importedSites}
+                onAddImportedSites={(sites) => {
+                  setImportedSites((prev) => {
+                    const map = new Map(prev.map((s) => [s.id, s]));
+                    sites.forEach((s) => map.set(s.id, s));
+                    return Array.from(map.values());
+                  });
+                  if (sites[0]) setSelectedSiteId(sites[0].id);
+                }}
+                onClearImportedSites={() => setImportedSites([])}
+                onInspectSite={handleInspectSiteOnMap}
+                draftState={loaderDraft}
+                onChangeDraftState={setLoaderDraft}
+              />
+            </Suspense>
+          </AppErrorBoundary>
         )}
 
         {/* View 5: Server-Side Gemini Geomorphology Analyst */}
         {activeTab === 'analyst' && (
-          <GeminiAnalyst
-            items={filteredItems.length > 0 ? filteredItems : analyzedSites}
-            selectedSiteId={activeSelected?.site.id ?? ''}
-            baselineYear={baselineYear}
-            targetYear={targetYear}
-          />
+          <AppErrorBoundary compact titleAr="تعذر تحميل محلل الجيومورفولوجيا">
+            <Suspense fallback={<LazyViewFallback labelAr="جاري تحميل محلل الجيومورفولوجيا..." />}>
+              <GeminiAnalyst
+                items={filteredItems.length > 0 ? filteredItems : analyzedSites}
+                selectedSiteId={activeSelected?.site.id ?? ''}
+                baselineYear={baselineYear}
+                targetYear={targetYear}
+                persistedState={analystState}
+                onChangePersistedState={setAnalystState}
+              />
+            </Suspense>
+          </AppErrorBoundary>
         )}
       </main>
 

@@ -36,11 +36,11 @@ export function SourceTierLabel({ tier }: { tier: DataSourceTier }) {
   };
   const cfg = map[tier];
   return (
-    <span className={`inline-flex items-center gap-1.5 text-xs font-medium ${cfg.colorClass}`}>
-      <span aria-hidden="true" className="text-[10px]">
+    <span className={`inline-flex items-start gap-1.5 text-xs font-medium leading-snug ${cfg.colorClass}`}>
+      <span aria-hidden="true" className="text-[10px] shrink-0 mt-0.5">
         {cfg.glyph}
       </span>
-      <span>{cfg.text}</span>
+      <span className="break-words">{cfg.text}</span>
     </span>
   );
 }
@@ -69,11 +69,11 @@ export function RiskLevelLabel({ level, labelAr }: { level: RiskLevel; labelAr: 
   };
   const cfg = map[level];
   return (
-    <span className={`inline-flex items-center gap-1.5 text-xs font-medium ${cfg.colorClass}`}>
-      <span aria-hidden="true" className="text-[10px]">
+    <span className={`inline-flex items-start gap-1.5 text-xs font-medium leading-snug ${cfg.colorClass}`}>
+      <span aria-hidden="true" className="text-[10px] shrink-0 mt-0.5">
         {cfg.glyph}
       </span>
-      <span>{labelAr}</span>
+      <span className="break-words">{labelAr}</span>
     </span>
   );
 }

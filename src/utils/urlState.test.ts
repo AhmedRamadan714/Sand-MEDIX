@@ -41,3 +41,76 @@ test('serializeObservatoryUrlState omits default map/all params and round-trips 
   assert.equal(reparsed.to, 2024);
   assert.equal(reparsed.z, 11);
 });
+
+test('parseObservatoryUrlState and serializeObservatoryUrlState handle morph, minRate, risk, and basemap cleanly', () => {
+  const qs = serializeObservatoryUrlState({
+    tab: 'map',
+    region: 'farafra',
+    morph: 'barchan',
+    minRate: 9,
+    risk: 'critical',
+    basemap: 'dark_topo',
+  });
+  assert.equal(
+    qs,
+    '?region=farafra&morph=barchan&minRate=9&risk=critical&basemap=dark_topo'
+  );
+  const parsed = parseObservatoryUrlState(qs);
+  assert.deepEqual(parsed, {
+    region: 'farafra',
+    morph: 'barchan',
+    minRate: 9,
+    risk: 'critical',
+    basemap: 'dark_topo',
+  });
+
+  // Defaults should remain omitted
+  assert.equal(
+    serializeObservatoryUrlState({
+      tab: 'map',
+      region: 'all',
+      morph: 'all',
+      minRate: 0,
+      risk: 'all',
+      basemap: 'satellite',
+    }),
+    ''
+  );
+});
+
+test('serializeObservatoryUrlState preserves external account/platform params like authuser and hl', () => {
+  const preserved = serializeObservatoryUrlState(
+    {
+      tab: 'map',
+      region: 'all',
+      morph: 'all',
+      minRate: 0,
+      risk: 'all',
+      basemap: 'satellite',
+      site: 'farafra-qarawin-barchan',
+    },
+    '?authuser=1&hl=ar&site=old-site&tab=timeline'
+  );
+  const params = new URLSearchParams(preserved);
+  assert.equal(params.get('authuser'), '1');
+  assert.equal(params.get('hl'), 'ar');
+  assert.equal(params.get('site'), 'farafra-qarawin-barchan');
+  assert.equal(params.get('tab'), null);
+
+  const clearedObservatory = serializeObservatoryUrlState(
+    {
+      tab: 'map',
+      region: 'all',
+      morph: 'all',
+      minRate: 0,
+      risk: 'all',
+      basemap: 'satellite',
+    },
+    '?authuser=2&pli=1&z=13'
+  );
+  const clearedParams = new URLSearchParams(clearedObservatory);
+  assert.equal(clearedParams.get('authuser'), '2');
+  assert.equal(clearedParams.get('pli'), '1');
+  assert.equal(clearedParams.get('z'), null);
+});
+

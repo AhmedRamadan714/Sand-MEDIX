@@ -82,8 +82,8 @@ export const WindTelemetryCard: React.FC<WindTelemetryCardProps> = ({
           <Wind className="w-3.5 h-3.5 text-teal-400 shrink-0" />
           <span>الرياح الحية والتوقعات الداعمة لمسار الزحف</span>
         </div>
-        <div className="flex items-center gap-2 text-[11px] text-slate-400 font-mono">
-          <span>
+        <div className="flex items-center gap-2 text-[11px] text-slate-400">
+          <span className={forecast?.available ? 'font-mono' : undefined}>
             {loading
               ? 'جاري التحديث...'
               : forecast?.available
@@ -152,7 +152,7 @@ export const WindTelemetryCard: React.FC<WindTelemetryCardProps> = ({
         </div>
 
         {activePoint && (
-          <span className="text-[11px] font-mono text-teal-300 tabular-nums">
+          <span className="text-[11px] text-teal-300">
             {activePoint.labelAr}
           </span>
         )}
@@ -201,8 +201,11 @@ export const WindTelemetryCard: React.FC<WindTelemetryCardProps> = ({
                 <div dir="ltr" className="text-[11px] font-mono text-teal-300 tabular-nums text-right">
                   {d.maxSpeedMs.toFixed(1)} m/s
                 </div>
-                <div className="text-[10px] font-mono text-slate-400 tabular-nums text-right">
-                  متجه إلى <span dir="ltr">{Math.round(d.dominantTowardDeg)}°</span>
+                <div className="text-[10px] text-slate-400 text-right">
+                  متجه إلى{' '}
+                  <span dir="ltr" className="font-mono tabular-nums">
+                    {Math.round(d.dominantTowardDeg)}°
+                  </span>
                 </div>
               </button>
             );
@@ -314,16 +317,22 @@ export const WindTelemetryCard: React.FC<WindTelemetryCardProps> = ({
                     <Compass className="w-3 h-3 text-teal-400" />
                     <span>التوجه الدقيق للريح</span>
                   </div>
-                  <div className="text-[11px] text-slate-200 font-mono tabular-nums">
+                  <div className="text-[11px] text-slate-200">
                     <span className="text-slate-400">قادم من:</span>{' '}
                     <span className="text-teal-200">
-                      <bdi dir="ltr">{Math.round(driftSupport.windFromDeg)}°</bdi> ({activePoint.fromCompassAr})
+                      <bdi dir="ltr" className="font-mono tabular-nums">
+                        {Math.round(driftSupport.windFromDeg)}°
+                      </bdi>{' '}
+                      ({activePoint.fromCompassAr})
                     </span>
                   </div>
-                  <div className="text-[11px] text-slate-200 font-mono tabular-nums">
+                  <div className="text-[11px] text-slate-200">
                     <span className="text-slate-400">متجه إلى:</span>{' '}
                     <span className="text-cyan-300 font-semibold">
-                      <bdi dir="ltr">{Math.round(driftSupport.windTowardDeg)}°</bdi> ({activePoint.towardCompassAr})
+                      <bdi dir="ltr" className="font-mono tabular-nums">
+                        {Math.round(driftSupport.windTowardDeg)}°
+                      </bdi>{' '}
+                      ({activePoint.towardCompassAr})
                     </span>
                   </div>
                 </div>

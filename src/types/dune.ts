@@ -3,7 +3,9 @@ export type RegionId =
   | 'farafra'
   | 'kharga_dakhla'
   | 'siwa'
-  | 'north_sinai';
+  | 'north_sinai'
+  | 'east_oweinat'
+  | 'west_nile_natrun';
 
 export type DuneMorphology =
   | 'barchan'
